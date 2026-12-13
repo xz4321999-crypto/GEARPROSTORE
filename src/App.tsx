@@ -7,7 +7,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { CartDrawer } from './components/CartDrawer';
 import { CartToastItem, CartToastStack } from './components/CartToast';
-import { ChristmasSnowBackground } from './components/ChristmasSnowBackground';
+import {
+  ChristmasSnowBackground,
+  ChristmasTopGarland,
+} from './components/ChristmasSnowBackground';
 import { Footer } from './components/Footer';
 import { IntroSplash } from './components/IntroSplash';
 import { Navbar } from './components/Navbar';
@@ -394,6 +397,7 @@ export default function App() {
       />
 
       <main className="relative z-10 flex-1">
+        {CHRISTMAS_SNOW_THEME_ENABLED && <ChristmasTopGarland />}
         {activePage === PageId.Home && (
           <HomePage
             onNavigate={(page) => {

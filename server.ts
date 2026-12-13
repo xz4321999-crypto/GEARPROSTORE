@@ -262,6 +262,181 @@ function maskIpForDisplay(ip: string): string {
   return ip;
 }
 
+const DEFAULT_ADMIN_ORDER_API_URL = 'https://admingpt-swart.vercel.app/api/orders';
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
+    return true;
+  }
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveSafeAdminOrderEndpoint(): URL | null {
+  const raw = process.env.ADMIN_ORDER_API_URL?.trim() || DEFAULT_ADMIN_ORDER_API_URL;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return null;
+    if (isPrivateOrLocalHostname(parsed.hostname)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function buildAdminBridgeHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const connectionKey = process.env.ADMIN_CONNECTION_KEY?.trim();
+  const webhookSecret = process.env.ADMIN_WEBHOOK_SECRET?.trim();
+  if (connectionKey) {
+    headers['x-connection-key'] = connectionKey;
+  }
+  if (webhookSecret) {
+    headers['x-webhook-secret'] = webhookSecret;
+  }
+  return headers;
+}
+
+function getSourceHostLabel(): string {
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      return new URL(appUrl).host;
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  return 'gearpro-storefront';
+}
+
+function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new Date()) {
+  const orderDate = `${nowDate.toLocaleDateString('th-TH', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })} · ${nowDate.toLocaleTimeString('th-TH', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+  const receiptDate = nowDate.toLocaleDateString('th-TH', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const noteParts = [
+    `รหัสติดตามพัสดุ: ${record.trackingNumber}`,
+    `แจ้งโอนเมื่อ: ${record.paidAt}`,
+  ];
+  if (record.freeGiftName) {
+    noteParts.push(`ของแถม: ${record.freeGiftName}`);
+  }
+  if (record.cancelReason) {
+    noteParts.push(`เหตุผลยกเลิก: ${record.cancelReason}`);
+  }
+
+  return {
+    id: record.orderId,
+    receiptNumber: `RCP-${record.orderId}`,
+    orderDate,
+    receiptDate,
+    customerName: record.customerName,
+    customerPhone: record.customerPhone,
+    customerContact: record.customerPhone,
+    shippingAddress: record.address,
+    shippingMethod:
+      record.deliveryMethod === 'pickup'
+        ? 'รับสินค้าที่หน้าร้าน (วิทยาลัยอาชีวศึกษาเอเซีย)'
+        : 'จัดส่งพัสดุ (Flash / Kerry)',
+    paymentMethod:
+      record.paymentMethod === 'promptpay'
+        ? 'PromptPay QR'
+        : 'โอนผ่านธนาคารกสิกรไทย',
+    paymentStatus: record.paymentStatus,
+    items: record.items.map((item) => ({
+      sku: item.product.id,
+      name: item.product.name,
+      category: item.product.categoryLabelTh || item.product.category,
+      quantity: item.quantity,
+      unitPriceTHB: item.product.price,
+    })),
+    discountTHB: record.bundleDiscount,
+    discountLabel: record.bundleDiscount > 0 ? 'ส่วนลด Bundle 15%' : undefined,
+    shippingFeeTHB: record.shippingFee,
+    notes: noteParts.join(' · '),
+    trackingNumber: record.trackingNumber,
+    shippingStage: record.shippingStage,
+    source: getSourceHostLabel(),
+  };
+}
+
+async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<{
+  attempted: boolean;
+  synced: boolean;
+  statusCode?: number;
+}> {
+  const endpoint = resolveSafeAdminOrderEndpoint();
+  if (!endpoint) {
+    return { attempted: false, synced: false };
+  }
+
+  try {
+    const payload = mapOrderForAdminConsole(record);
+    const response = await fetch(endpoint.toString(), {
+      method: 'POST',
+      headers: buildAdminBridgeHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000),
+    });
+    return {
+      attempted: true,
+      synced: response.ok,
+      statusCode: response.status,
+    };
+  } catch {
+    return { attempted: true, synced: false };
+  }
+}
+
+async function forwardCancellationToAdminSite(orderId: string): Promise<void> {
+  const endpoint = resolveSafeAdminOrderEndpoint();
+  if (!endpoint) return;
+
+  try {
+    const base = endpoint.toString().replace(/\/+$/, '');
+    await fetch(`${base}/${encodeURIComponent(orderId)}/status`, {
+      method: 'PATCH',
+      headers: buildAdminBridgeHeaders(),
+      body: JSON.stringify({ paymentStatus: 'cancelled' }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {
+    // Non-blocking sync
+  }
+}
+
+function timingSafeSecretEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
@@ -283,7 +458,44 @@ async function startServer() {
     });
   });
 
-  app.post('/api/orders', verifyMutationOrigin, (req, res) => {
+  app.get('/api/admin/orders', (req, res) => {
+    const expectedConnectionKey = process.env.ADMIN_CONNECTION_KEY?.trim();
+    const expectedWebhookSecret = process.env.ADMIN_WEBHOOK_SECRET?.trim();
+    if (!expectedConnectionKey && !expectedWebhookSecret) {
+      res.status(503).json({
+        error: 'ยังไม่ได้ตั้งค่า ADMIN_CONNECTION_KEY หรือ ADMIN_WEBHOOK_SECRET บนเซิร์ฟเวอร์',
+      });
+      return;
+    }
+
+    const providedConnectionKey =
+      typeof req.headers['x-connection-key'] === 'string'
+        ? req.headers['x-connection-key'].trim()
+        : '';
+    const providedWebhookSecret =
+      typeof req.headers['x-webhook-secret'] === 'string'
+        ? req.headers['x-webhook-secret'].trim()
+        : '';
+
+    const keyOk =
+      Boolean(expectedConnectionKey && providedConnectionKey) &&
+      timingSafeSecretEquals(providedConnectionKey, expectedConnectionKey!);
+    const secretOk =
+      Boolean(expectedWebhookSecret && providedWebhookSecret) &&
+      timingSafeSecretEquals(providedWebhookSecret, expectedWebhookSecret!);
+
+    if (!keyOk && !secretOk) {
+      res.status(401).json({ error: 'Header x-connection-key หรือ x-webhook-secret ไม่ถูกต้อง' });
+      return;
+    }
+
+    const allOrders = readOrdersFromDisk();
+    res.json({
+      orders: allOrders.map((record) => mapOrderForAdminConsole(record)),
+    });
+  });
+
+  app.post('/api/orders', verifyMutationOrigin, async (req, res) => {
     const { deviceId, signedToken } = getOrIssueDeviceId(req, res);
     const clientIp = extractClientIp(req);
 
@@ -470,10 +682,13 @@ async function startServer() {
     existingOrders.unshift(newRecord);
     writeOrdersToDisk(existingOrders);
 
+    const adminSync = await forwardOrderToAdminSite(newRecord);
+
     res.status(201).json({
       order: toPublicOrder(newRecord),
       deviceToken: signedToken,
       clientIpMasked: maskIpForDisplay(clientIp),
+      adminSync,
     });
   });
 
@@ -583,6 +798,8 @@ async function startServer() {
 
     allOrders[index] = order;
     writeOrdersToDisk(allOrders);
+
+    void forwardCancellationToAdminSite(orderId);
 
     res.json({ order: toPublicOrder(order) });
   });

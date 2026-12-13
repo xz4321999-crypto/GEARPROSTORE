@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 
 interface Snowflake {
   x: number;
@@ -62,7 +62,6 @@ function createSnowflake(
         ? 3.2 + Math.random() * 2.8
         : 2.0 + Math.random() * 3.0;
 
-  // Bright crisp snow white with subtle ice-blue tints
   const tintRoll = Math.random();
   const tint =
     tintRoll < 0.8
@@ -253,12 +252,171 @@ function drawFlake(
     return;
   }
 
-  // Crisp round snow pellet ("เม็ดๆ")
   ctx.fillStyle = `rgba(${flake.tint}, ${effectiveAlpha})`;
   ctx.beginPath();
   ctx.arc(drawX, flake.y, flake.radius, 0, Math.PI * 2);
   ctx.fill();
 }
+
+const GARLAND_BULBS = [
+  { x: 35, y: 12, color: '#FDE047', delay: '0s' },
+  { x: 92, y: 20, color: '#EF4444', delay: '0.4s' },
+  { x: 150, y: 14, color: '#10B981', delay: '0.8s' },
+  { x: 210, y: 12, color: '#38BDF8', delay: '1.2s' },
+  { x: 270, y: 21, color: '#FDE047', delay: '0.2s' },
+  { x: 330, y: 13, color: '#EF4444', delay: '0.9s' },
+  { x: 390, y: 13, color: '#10B981', delay: '1.5s' },
+  { x: 450, y: 21, color: '#38BDF8', delay: '0.5s' },
+  { x: 510, y: 13, color: '#FDE047', delay: '1.1s' },
+  { x: 570, y: 13, color: '#EF4444', delay: '0.3s' },
+  { x: 630, y: 21, color: '#10B981', delay: '1.7s' },
+  { x: 690, y: 13, color: '#38BDF8', delay: '0.7s' },
+  { x: 750, y: 13, color: '#FDE047', delay: '1.3s' },
+  { x: 810, y: 21, color: '#EF4444', delay: '0.1s' },
+  { x: 870, y: 13, color: '#10B981', delay: '0.6s' },
+  { x: 930, y: 13, color: '#38BDF8', delay: '1.4s' },
+  { x: 990, y: 21, color: '#FDE047', delay: '0.8s' },
+  { x: 1050, y: 13, color: '#EF4444', delay: '1.0s' },
+  { x: 1110, y: 13, color: '#10B981', delay: '0.25s' },
+  { x: 1170, y: 21, color: '#38BDF8', delay: '1.6s' },
+  { x: 1230, y: 13, color: '#FDE047', delay: '0.45s' },
+  { x: 1290, y: 13, color: '#EF4444', delay: '1.25s' },
+  { x: 1350, y: 21, color: '#10B981', delay: '0.65s' },
+  { x: 1410, y: 12, color: '#38BDF8', delay: '1.35s' },
+];
+
+const SIDE_BULBS = [
+  { top: '16%', color: '#FDE047', delay: '0.1s' },
+  { top: '28%', color: '#EF4444', delay: '0.6s' },
+  { top: '40%', color: '#10B981', delay: '1.1s' },
+  { top: '52%', color: '#38BDF8', delay: '0.3s' },
+  { top: '64%', color: '#FDE047', delay: '0.9s' },
+  { top: '76%', color: '#EF4444', delay: '1.4s' },
+  { top: '88%', color: '#10B981', delay: '0.5s' },
+];
+
+const SantaSleighSilhouette: React.FC = () => {
+  const gradId = useId();
+  return (
+  <svg
+    viewBox="0 0 360 110"
+    className="h-14 w-auto drop-shadow-[0_0_12px_rgba(253,224,71,0.35)] sm:h-20"
+    fill="none"
+    aria-hidden="true"
+  >
+    <defs>
+      <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stopColor="#FDE047" stopOpacity="0" />
+        <stop offset="65%" stopColor="#FDE047" stopOpacity="0.4" />
+        <stop offset="100%" stopColor="#BAE6FD" stopOpacity="0.7" />
+      </linearGradient>
+    </defs>
+
+    {/* Magic stardust trail */}
+    <path
+      d="M4 72 Q 46 68 88 76"
+      stroke={`url(#${gradId})`}
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeDasharray="4 6"
+    />
+    <circle cx="24" cy="64" r="1.6" fill="#FDE047" opacity="0.75" />
+    <circle cx="44" cy="79" r="1.8" fill="#BAE6FD" opacity="0.7" />
+    <circle cx="62" cy="63" r="2" fill="#FDE047" opacity="0.85" />
+    <circle cx="78" cy="80" r="1.5" fill="#FFFFFF" opacity="0.7" />
+
+    {/* Sleigh silhouette */}
+    <g fill="#050D1A" stroke="#D6B45A" strokeOpacity="0.55" strokeWidth="1.2">
+      {/* Sleigh runners */}
+      <path
+        d="M84 82 C 102 88 152 88 172 78 C 178 75 182 70 179 66"
+        fill="none"
+        stroke="#FDE047"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <line x1="106" y1="74" x2="104" y2="83" stroke="#D6B45A" strokeWidth="1.8" />
+      <line x1="146" y1="74" x2="146" y2="83" stroke="#D6B45A" strokeWidth="1.8" />
+
+      {/* Sleigh body */}
+      <path d="M88 52 C 94 72 108 75 148 75 C 164 75 170 64 166 54 C 154 58 142 60 128 58 C 114 56 100 46 88 52 Z" />
+
+      {/* Gift sack & Santa */}
+      <circle cx="108" cy="48" r="10" />
+      <ellipse cx="129" cy="48" rx="11" ry="12" />
+      <circle cx="131" cy="34" r="7" />
+      {/* Santa hat */}
+      <path d="M124 31 L130 20 L138 30 Z" />
+      <circle cx="122" cy="23" r="2.3" fill="#F8FAFC" stroke="none" />
+    </g>
+
+    {/* Reins connecting sleigh to reindeer */}
+    <path
+      d="M164 56 Q 225 60 318 46"
+      stroke="#FDE047"
+      strokeOpacity="0.45"
+      strokeWidth="1.1"
+      fill="none"
+    />
+
+    {/* Back Reindeer */}
+    <g transform="translate(202, 34)" fill="#050D1A" stroke="#93C5FD" strokeOpacity="0.45" strokeWidth="1">
+      <ellipse cx="22" cy="26" rx="14" ry="7" />
+      <path d="M32 23 L38 11 L46 12 L42 18 L34 26 Z" />
+      {/* Legs */}
+      <path d="M12 31 L6 43 M18 32 L21 44 M29 31 L36 41 M33 30 L42 36" stroke="#050D1A" strokeWidth="2.4" strokeLinecap="round" />
+      {/* Antlers */}
+      <path d="M38 11 L35 2 M38 7 L42 3" stroke="#D6B45A" strokeWidth="1.3" strokeLinecap="round" />
+    </g>
+
+    {/* Lead Reindeer (Rudolph) */}
+    <g transform="translate(278, 26)" fill="#050D1A" stroke="#93C5FD" strokeOpacity="0.55" strokeWidth="1">
+      <ellipse cx="22" cy="26" rx="15" ry="7.2" />
+      <path d="M33 23 L40 10 L49 12 L44 18 L35 26 Z" />
+      {/* Legs */}
+      <path d="M11 31 L5 43 M18 32 L22 44 M30 31 L38 41 M34 30 L44 35" stroke="#050D1A" strokeWidth="2.5" strokeLinecap="round" />
+      {/* Antlers */}
+      <path d="M39 10 L36 1 M39 6 L44 2" stroke="#D6B45A" strokeWidth="1.4" strokeLinecap="round" />
+      {/* Glowing Rudolph red nose */}
+      <circle cx="50" cy="13" r="3.6" fill="#EF4444" fillOpacity="0.38" stroke="none" />
+      <circle cx="50" cy="13" r="2.1" fill="#FF3B3B" stroke="none" />
+    </g>
+  </svg>
+  );
+};
+
+export const ChristmasTopGarland: React.FC = () => (
+  <div
+    aria-hidden="true"
+    className="pointer-events-none relative z-30 h-7 w-full overflow-hidden border-b border-white/5 bg-[#081323]/65 select-none"
+  >
+    <svg
+      viewBox="0 0 1440 32"
+      preserveAspectRatio="none"
+      className="h-full w-full"
+    >
+      {/* Draped evergreen fairy-light wire */}
+      <path
+        d="M0 4 Q 90 26 180 4 T 360 4 T 540 4 T 720 4 T 900 4 T 1080 4 T 1260 4 T 1440 4"
+        fill="none"
+        stroke="#1E3A5A"
+        strokeWidth="1.6"
+      />
+      {GARLAND_BULBS.map((bulb, idx) => (
+        <g
+          key={idx}
+          className="christmas-bulb"
+          style={{ animationDelay: bulb.delay }}
+        >
+          <circle cx={bulb.x} cy={bulb.y} r="7.5" fill={bulb.color} opacity="0.22" />
+          <rect x={bulb.x - 1.5} y={bulb.y - 5.5} width="3" height="2.8" rx="0.6" fill="#334155" />
+          <circle cx={bulb.x} cy={bulb.y} r="3.2" fill={bulb.color} />
+          <circle cx={bulb.x - 0.8} cy={bulb.y - 0.9} r="1" fill="#FFFFFF" opacity="0.85" />
+        </g>
+      ))}
+    </svg>
+  </div>
+);
 
 export const ChristmasSnowBackground: React.FC = () => {
   const backCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -482,6 +640,15 @@ export const ChristmasSnowBackground: React.FC = () => {
       >
         <div className="christmas-winter-aurora" />
 
+        {/* Subtle Winter Full Moon glow for Santa silhouette contrast */}
+        <div
+          style={{
+            background:
+              'radial-gradient(circle, rgba(254, 249, 195, 0.22) 0%, rgba(186, 230, 253, 0.08) 45%, transparent 72%)',
+          }}
+          className="absolute top-16 right-8 h-48 w-48 rounded-full sm:top-20 sm:right-20 sm:h-64 sm:w-64"
+        />
+
         <div
           ref={stormMistRef}
           style={{
@@ -518,6 +685,67 @@ export const ChristmasSnowBackground: React.FC = () => {
         </svg>
 
         <canvas ref={backCanvasRef} className="absolute inset-0 h-full w-full" />
+      </div>
+
+      {/* Subtle Side & Bottom Decorative Fairy Lights */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-y-0 left-2 z-[34] hidden xl:block select-none"
+      >
+        <div className="relative h-full w-3">
+          <div className="absolute inset-y-16 left-1/2 w-[1px] -translate-x-1/2 bg-white/10" />
+          {SIDE_BULBS.map((bulb, idx) => (
+            <span
+              key={idx}
+              style={{
+                top: bulb.top,
+                backgroundColor: bulb.color,
+                boxShadow: `0 0 10px 2px ${bulb.color}`,
+                animationDelay: bulb.delay,
+              }}
+              className="christmas-bulb absolute left-1/2 h-2 w-2 -translate-x-1/2 rounded-full"
+            />
+          ))}
+        </div>
+      </div>
+
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-y-0 right-2 z-[34] hidden xl:block select-none"
+      >
+        <div className="relative h-full w-3">
+          <div className="absolute inset-y-16 left-1/2 w-[1px] -translate-x-1/2 bg-white/10" />
+          {SIDE_BULBS.map((bulb, idx) => (
+            <span
+              key={idx}
+              style={{
+                top: bulb.top,
+                backgroundColor: bulb.color,
+                boxShadow: `0 0 10px 2px ${bulb.color}`,
+                animationDelay: `${0.35 + idx * 0.2}s`,
+              }}
+              className="christmas-bulb absolute left-1/2 h-2 w-2 -translate-x-1/2 rounded-full"
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Santa Claus & Reindeer Silhouette flying smoothly across the upper sky */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-24 z-[36] overflow-hidden select-none sm:top-28"
+      >
+        <div className="santa-flight-ltr inline-block">
+          <SantaSleighSilhouette />
+        </div>
+      </div>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-32 z-[36] overflow-hidden select-none sm:top-36"
+      >
+        <div className="santa-flight-rtl inline-block">
+          <SantaSleighSilhouette />
+        </div>
       </div>
 
       {/* Clearly visible falling snow pellets & snowflakes across viewport (non-blocking) */}
