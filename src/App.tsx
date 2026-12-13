@@ -77,6 +77,16 @@ export default function App() {
     return headers;
   }, []);
 
+  const safeReadJson = useCallback(async <T,>(response: Response): Promise<T | null> => {
+    try {
+      const text = await response.text();
+      if (!text) return null;
+      return JSON.parse(text) as T;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const fetchOrders = useCallback(async () => {
     setOrdersLoading(true);
     try {
@@ -86,11 +96,13 @@ export default function App() {
         headers: buildApiHeaders(false),
       });
       if (!response.ok) return;
-      const data = (await response.json()) as {
+      const data = await safeReadJson<{
         orders?: OrderReceipt[];
         deviceToken?: string;
         clientIpMasked?: string;
-      };
+        ephemeral?: boolean;
+      }>(response);
+      if (!data) return;
       if (typeof data.deviceToken === 'string') {
         deviceTokenRef.current = data.deviceToken;
       }
@@ -98,14 +110,22 @@ export default function App() {
         setClientIpMasked(data.clientIpMasked);
       }
       if (Array.isArray(data.orders)) {
-        setOrders(data.orders);
+        const incoming = data.orders;
+        if (data.ephemeral) {
+          setOrders((prev) => {
+            const serverIds = new Set(incoming.map((order) => order.orderId));
+            return [...incoming, ...prev.filter((order) => !serverIds.has(order.orderId))];
+          });
+        } else {
+          setOrders(incoming);
+        }
       }
     } catch {
       // Ignore transient network errors
     } finally {
       setOrdersLoading(false);
     }
-  }, [buildApiHeaders]);
+  }, [buildApiHeaders, safeReadJson]);
 
   useEffect(() => {
     document.documentElement.classList.toggle(
@@ -311,15 +331,18 @@ export default function App() {
       body: JSON.stringify(payload),
     });
 
-    const data = (await response.json()) as {
+    const data = await safeReadJson<{
       order?: OrderReceipt;
       deviceToken?: string;
       clientIpMasked?: string;
       error?: string;
-    };
+    }>(response);
 
-    if (!response.ok || !data.order) {
-      throw new Error(data.error || 'ไม่สามารถบันทึกคำสั่งซื้อได้ กรุณาลองใหม่อีกครั้ง');
+    if (!response.ok || !data?.order) {
+      throw new Error(
+        data?.error ||
+          `ไม่สามารถบันทึกคำสั่งซื้อได้ (เซิร์ฟเวอร์ตอบกลับสถานะ ${response.status})`
+      );
     }
 
     if (typeof data.deviceToken === 'string') {
@@ -342,9 +365,12 @@ export default function App() {
       headers: buildApiHeaders(true),
       body: JSON.stringify({ reason }),
     });
-    const data = (await response.json()) as { order?: OrderReceipt; error?: string };
-    if (!response.ok || !data.order) {
-      throw new Error(data.error || 'ไม่สามารถยกเลิกคำสั่งซื้อได้');
+    const data = await safeReadJson<{ order?: OrderReceipt; error?: string }>(response);
+    if (!response.ok || !data?.order) {
+      throw new Error(
+        data?.error ||
+          `ไม่สามารถยกเลิกคำสั่งซื้อได้ (เซิร์ฟเวอร์ตอบกลับสถานะ ${response.status})`
+      );
     }
     const updated = data.order;
     setOrders((prev) =>
@@ -358,9 +384,12 @@ export default function App() {
       credentials: 'include',
       headers: buildApiHeaders(true),
     });
-    const data = (await response.json()) as { order?: OrderReceipt; error?: string };
-    if (!response.ok || !data.order) {
-      throw new Error(data.error || 'ไม่สามารถอัปเดตสถานะการจัดส่งได้');
+    const data = await safeReadJson<{ order?: OrderReceipt; error?: string }>(response);
+    if (!response.ok || !data?.order) {
+      throw new Error(
+        data?.error ||
+          `ไม่สามารถอัปเดตสถานะการจัดส่งได้ (เซิร์ฟเวอร์ตอบกลับสถานะ ${response.status})`
+      );
     }
     const updated = data.order;
     setOrders((prev) =>
