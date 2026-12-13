@@ -5,6 +5,7 @@ export enum PageId {
   CategoriesBrands = 'categories-brands',
   Promotions = 'promotions',
   Checkout = 'checkout',
+  Tracking = 'tracking',
   Contact = 'contact',
 }
 
@@ -81,6 +82,14 @@ export interface TeamMember {
   photo?: string;
 }
 
+export type ShippingStage = 'preparing' | 'shipped' | 'delivered' | 'cancelled';
+
+export interface OrderTimelineEntry {
+  label: string;
+  time: string;
+  detail: string;
+}
+
 export interface OrderReceipt {
   orderId: string;
   createdAt: string;
@@ -96,6 +105,24 @@ export interface OrderReceipt {
   total: number;
   freeGiftName: string | null;
   status?: 'confirmed' | 'cancelled';
+  paymentStatus: 'paid' | 'cancelled';
+  paidAt: string;
+  shippingStage: ShippingStage;
+  trackingNumber: string;
+  statusHistory: OrderTimelineEntry[];
   cancelledAt?: string;
   cancelReason?: string;
+}
+
+export interface CreateOrderPayload {
+  customerName: string;
+  customerPhone: string;
+  deliveryMethod: 'shipping' | 'pickup';
+  address: string;
+  paymentMethod: 'promptpay' | 'bank-transfer';
+  transferConfirmed: boolean;
+  paidAt: string;
+  items: CartItem[];
+  bundleDiscount: number;
+  freeGiftName: string | null;
 }

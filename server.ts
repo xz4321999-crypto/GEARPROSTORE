@@ -1,0 +1,609 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+
+interface OrderItemRecord {
+  product: {
+    id: string;
+    name: string;
+    brand: string;
+    category: string;
+    categoryLabelTh: string;
+    categoryLabelEn: string;
+    price: number;
+    connectivity: string;
+    specs: string[];
+    descriptionTh: string;
+    warranty: string;
+    boxContents: string;
+    image: string;
+    isWirelessHeadset?: boolean;
+    isBestseller?: boolean;
+  };
+  quantity: number;
+}
+
+interface OrderTimelineEntry {
+  label: string;
+  time: string;
+  detail: string;
+}
+
+type ShippingStage = 'preparing' | 'shipped' | 'delivered' | 'cancelled';
+
+interface StoredOrderRecord {
+  orderId: string;
+  createdAt: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryMethod: 'shipping' | 'pickup';
+  address: string;
+  paymentMethod: 'promptpay' | 'bank-transfer';
+  items: OrderItemRecord[];
+  subtotal: number;
+  bundleDiscount: number;
+  shippingFee: number;
+  total: number;
+  freeGiftName: string | null;
+  status: 'confirmed' | 'cancelled';
+  paymentStatus: 'paid' | 'cancelled';
+  paidAt: string;
+  shippingStage: ShippingStage;
+  trackingNumber: string;
+  statusHistory: OrderTimelineEntry[];
+  cancelledAt?: string;
+  cancelReason?: string;
+  ownerIp: string;
+  ownerDeviceId: string;
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const DEVICE_COOKIE_NAME = 'gp_device';
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const ORDERS_FILE = path.resolve(DATA_DIR, 'orders.json');
+const SECRET_FILE = path.resolve(DATA_DIR, '.device-secret');
+
+function ensureDataDir(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function loadOrCreateSigningSecret(): string {
+  if (process.env.DEVICE_COOKIE_SECRET && process.env.DEVICE_COOKIE_SECRET.trim().length >= 16) {
+    return process.env.DEVICE_COOKIE_SECRET.trim();
+  }
+  try {
+    ensureDataDir();
+    if (fs.existsSync(SECRET_FILE)) {
+      const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+      if (existing.length >= 32) {
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const COOKIE_SIGNING_SECRET = loadOrCreateSigningSecret();
+
+function readOrdersFromDisk(): StoredOrderRecord[] {
+  try {
+    ensureDataDir();
+    if (!fs.existsSync(ORDERS_FILE)) {
+      return [];
+    }
+    const raw = fs.readFileSync(ORDERS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOrdersToDisk(orders: StoredOrderRecord[]): void {
+  ensureDataDir();
+  const tempFile = `${ORDERS_FILE}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(orders, null, 2), 'utf8');
+  fs.renameSync(tempFile, ORDERS_FILE);
+}
+
+function normalizeIp(rawIp: string | undefined): string {
+  if (!rawIp) return 'unknown';
+  const trimmed = rawIp.trim();
+  if (trimmed.startsWith('::ffff:')) {
+    return trimmed.slice(7);
+  }
+  if (trimmed === '::1') {
+    return '127.0.0.1';
+  }
+  return trimmed;
+}
+
+function extractClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim().length > 0) {
+    const first = xff.split(',')[0];
+    return normalizeIp(first);
+  }
+  if (Array.isArray(xff) && xff.length > 0) {
+    return normalizeIp(xff[0].split(',')[0]);
+  }
+  return normalizeIp(req.ip || req.socket.remoteAddress);
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const val = part.slice(eqIndex + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function signDeviceId(deviceId: string): string {
+  const sig = crypto
+    .createHmac('sha256', COOKIE_SIGNING_SECRET)
+    .update(deviceId)
+    .digest('base64url');
+  return `${deviceId}.${sig}`;
+}
+
+function verifySignedDeviceId(token: string | undefined): string | null {
+  if (!token) return null;
+  const dotIdx = token.lastIndexOf('.');
+  if (dotIdx <= 0) return null;
+  const deviceId = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!/^[a-f0-9-]{16,64}$/i.test(deviceId)) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', COOKIE_SIGNING_SECRET)
+    .update(deviceId)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  return deviceId;
+}
+
+function getOrIssueDeviceId(
+  req: Request,
+  res: Response
+): { deviceId: string; signedToken: string } {
+  const cookies = parseCookies(req.headers.cookie);
+  const rawCookieToken = cookies[DEVICE_COOKIE_NAME];
+  const verifiedCookie = verifySignedDeviceId(rawCookieToken);
+  if (verifiedCookie && rawCookieToken) {
+    return { deviceId: verifiedCookie, signedToken: rawCookieToken };
+  }
+
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const rawBearerToken = authHeader.slice(7).trim();
+    const verifiedBearer = verifySignedDeviceId(rawBearerToken);
+    if (verifiedBearer) {
+      const maxAgeSeconds = 60 * 60 * 24 * 365;
+      res.append(
+        'Set-Cookie',
+        `${DEVICE_COOKIE_NAME}=${encodeURIComponent(rawBearerToken)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`
+      );
+      return { deviceId: verifiedBearer, signedToken: rawBearerToken };
+    }
+  }
+
+  const newDeviceId = crypto.randomUUID();
+  const signedToken = signDeviceId(newDeviceId);
+  const maxAgeSeconds = 60 * 60 * 24 * 365;
+  res.append(
+    'Set-Cookie',
+    `${DEVICE_COOKIE_NAME}=${encodeURIComponent(signedToken)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+  return { deviceId: newDeviceId, signedToken };
+}
+
+function verifyMutationOrigin(req: Request, res: Response, next: NextFunction): void {
+  const requestedWith = req.headers['x-requested-with'];
+  if (requestedWith === 'XMLHttpRequest') {
+    next();
+    return;
+  }
+
+  const origin = req.headers.origin;
+  const host = (req.headers['x-forwarded-host'] || req.headers.host) as string | undefined;
+  if (typeof origin === 'string' && typeof host === 'string') {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost === host) {
+        next();
+        return;
+      }
+    } catch {
+      // fall through to 403
+    }
+  }
+
+  res.status(403).json({ error: 'ไม่อนุญาตให้ส่งคำขอข้ามโดเมนโดยไม่ได้รับอนุญาต' });
+}
+
+function toPublicOrder(record: StoredOrderRecord) {
+  const { ownerIp: _ownerIp, ownerDeviceId: _ownerDeviceId, ...publicOrder } = record;
+  return publicOrder;
+}
+
+function formatThbServer(amount: number): string {
+  return Math.round(amount).toLocaleString('en-US');
+}
+
+function maskIpForDisplay(ip: string): string {
+  if (!ip || ip === 'unknown') return 'ไม่ระบุ';
+  if (ip.includes('.')) {
+    const parts = ip.split('.');
+    if (parts.length === 4) {
+      return `${parts[0]}.${parts[1]}.xxx.${parts[3]}`;
+    }
+  }
+  return ip;
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', true);
+  app.use(express.json({ limit: '512kb' }));
+
+  // Strictly scope orders to BOTH the current computer (signed device identity) AND current IP
+  app.get('/api/orders', (req, res) => {
+    const { deviceId, signedToken } = getOrIssueDeviceId(req, res);
+    const clientIp = extractClientIp(req);
+    const allOrders = readOrdersFromDisk();
+    const scopedOrders = allOrders
+      .filter((order) => order.ownerIp === clientIp && order.ownerDeviceId === deviceId)
+      .map(toPublicOrder);
+
+    res.json({
+      orders: scopedOrders,
+      deviceToken: signedToken,
+      clientIpMasked: maskIpForDisplay(clientIp),
+    });
+  });
+
+  app.post('/api/orders', verifyMutationOrigin, (req, res) => {
+    const { deviceId, signedToken } = getOrIssueDeviceId(req, res);
+    const clientIp = extractClientIp(req);
+
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'ข้อมูลคำสั่งซื้อไม่ถูกต้อง' });
+      return;
+    }
+
+    const customerName =
+      typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 120) : '';
+    const customerPhone =
+      typeof body.customerPhone === 'string' ? body.customerPhone.trim().slice(0, 40) : '';
+    const deliveryMethod =
+      body.deliveryMethod === 'shipping' || body.deliveryMethod === 'pickup'
+        ? body.deliveryMethod
+        : null;
+    const paymentMethod =
+      body.paymentMethod === 'promptpay' || body.paymentMethod === 'bank-transfer'
+        ? body.paymentMethod
+        : null;
+    const rawAddress = typeof body.address === 'string' ? body.address.trim().slice(0, 400) : '';
+    const transferConfirmed = body.transferConfirmed === true;
+    const items = Array.isArray(body.items) ? body.items : [];
+
+    if (!customerName || !customerPhone) {
+      res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล และเบอร์โทรศัพท์ติดต่อ' });
+      return;
+    }
+    if (!deliveryMethod || !paymentMethod) {
+      res.status(400).json({ error: 'รูปแบบการจัดส่งหรือช่องทางชำระเงินไม่ถูกต้อง' });
+      return;
+    }
+    if (deliveryMethod === 'shipping' && !rawAddress) {
+      res.status(400).json({ error: 'กรุณากรอกที่อยู่สำหรับจัดส่งทั่วประเทศไทย' });
+      return;
+    }
+    if (!transferConfirmed) {
+      res.status(400).json({ error: 'กรุณายืนยันว่าโอนเงินเรียบร้อยแล้วก่อนส่งคำสั่งซื้อ' });
+      return;
+    }
+    if (items.length === 0 || items.length > 50) {
+      res.status(400).json({ error: 'กรุณาเพิ่มสินค้าอย่างน้อย 1 รายการ' });
+      return;
+    }
+
+    const sanitizedItems: OrderItemRecord[] = [];
+    for (const rawItem of items) {
+      if (!rawItem || typeof rawItem !== 'object') {
+        res.status(400).json({ error: 'รายการสินค้าไม่ถูกต้อง' });
+        return;
+      }
+      const itemObj = rawItem as Record<string, unknown>;
+      const prodObj =
+        itemObj.product && typeof itemObj.product === 'object'
+          ? (itemObj.product as Record<string, unknown>)
+          : null;
+      const qty = Number(itemObj.quantity);
+      const price = prodObj ? Number(prodObj.price) : NaN;
+      if (
+        !prodObj ||
+        typeof prodObj.id !== 'string' ||
+        typeof prodObj.name !== 'string' ||
+        !Number.isInteger(qty) ||
+        qty < 1 ||
+        qty > 99 ||
+        !Number.isFinite(price) ||
+        price < 0
+      ) {
+        res.status(400).json({ error: 'ข้อมูลสินค้าในคำสั่งซื้อไม่ถูกต้อง' });
+        return;
+      }
+
+      sanitizedItems.push({
+        product: {
+          id: prodObj.id.slice(0, 80),
+          name: prodObj.name.slice(0, 160),
+          brand: typeof prodObj.brand === 'string' ? prodObj.brand.slice(0, 80) : '',
+          category: typeof prodObj.category === 'string' ? prodObj.category.slice(0, 40) : 'mice-pads',
+          categoryLabelTh:
+            typeof prodObj.categoryLabelTh === 'string' ? prodObj.categoryLabelTh.slice(0, 80) : '',
+          categoryLabelEn:
+            typeof prodObj.categoryLabelEn === 'string' ? prodObj.categoryLabelEn.slice(0, 80) : '',
+          price,
+          connectivity:
+            typeof prodObj.connectivity === 'string' ? prodObj.connectivity.slice(0, 80) : '',
+          specs: Array.isArray(prodObj.specs)
+            ? prodObj.specs.filter((s): s is string => typeof s === 'string').slice(0, 10)
+            : [],
+          descriptionTh:
+            typeof prodObj.descriptionTh === 'string' ? prodObj.descriptionTh.slice(0, 300) : '',
+          warranty: typeof prodObj.warranty === 'string' ? prodObj.warranty.slice(0, 120) : '',
+          boxContents:
+            typeof prodObj.boxContents === 'string' ? prodObj.boxContents.slice(0, 200) : '',
+          image: typeof prodObj.image === 'string' ? prodObj.image.slice(0, 300) : '',
+          isWirelessHeadset: Boolean(prodObj.isWirelessHeadset),
+          isBestseller: Boolean(prodObj.isBestseller),
+        },
+        quantity: qty,
+      });
+    }
+
+    const subtotal = sanitizedItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+    const mouseItem = sanitizedItems.find((i) => i.product.id === 'logitech-g-pro-x-superlight-2');
+    const keyboardItem = sanitizedItems.find((i) => i.product.id === 'keychron-k2-max');
+    const bundleCount =
+      mouseItem && keyboardItem ? Math.min(mouseItem.quantity, keyboardItem.quantity) : 0;
+    const bundleUnitPrice =
+      (mouseItem?.product.price ?? 0) + (keyboardItem?.product.price ?? 0);
+    const bundleDiscount = Math.min(subtotal, Math.round(bundleCount * bundleUnitPrice * 0.15));
+    const afterDiscount = Math.max(0, subtotal - bundleDiscount);
+    const shippingFee =
+      deliveryMethod === 'pickup' || afterDiscount >= 2500 ? 0 : 50;
+    const total = afterDiscount + shippingFee;
+    const hasWirelessHeadset = sanitizedItems.some(
+      (item) => item.product.isWirelessHeadset && item.quantity > 0
+    );
+    const freeGiftName = hasWirelessHeadset
+      ? 'SteelSeries QcK Gaming Mousepad (แถมฟรีจากโปรหูฟังไร้สาย)'
+      : null;
+
+    const existingOrders = readOrdersFromDisk();
+    const existingIds = new Set(existingOrders.map((o) => o.orderId));
+
+    const nowStr = new Date().toLocaleString('th-TH');
+    const paidAt =
+      typeof body.paidAt === 'string' && body.paidAt.trim().length > 0
+        ? body.paidAt.trim().slice(0, 60)
+        : nowStr;
+    let orderNum = crypto.randomInt(100000, 1000000);
+    let orderId = `GP-${orderNum}`;
+    while (existingIds.has(orderId)) {
+      orderNum = crypto.randomInt(100000, 1000000);
+      orderId = `GP-${orderNum}`;
+    }
+    const trackingNumber =
+      deliveryMethod === 'pickup' ? `PICKUP-${orderNum}` : `GP-TH${orderNum}`;
+    const address =
+      deliveryMethod === 'pickup'
+        ? 'วิทยาลัยอาชีวศึกษาเอเซีย (ร้านอยู่ภายในโรงเรียน)'
+        : rawAddress;
+
+    const newRecord: StoredOrderRecord = {
+      orderId,
+      createdAt: nowStr,
+      customerName,
+      customerPhone,
+      deliveryMethod,
+      address,
+      paymentMethod,
+      items: sanitizedItems,
+      subtotal,
+      bundleDiscount,
+      shippingFee,
+      total,
+      freeGiftName,
+      status: 'confirmed',
+      paymentStatus: 'paid',
+      paidAt,
+      shippingStage: 'preparing',
+      trackingNumber,
+      statusHistory: [
+        {
+          label: 'จ่ายเงินแล้ว',
+          time: paidAt,
+          detail:
+            paymentMethod === 'promptpay'
+              ? `ยืนยันการโอนผ่าน PromptPay QR จำนวน ฿${formatThbServer(total)}`
+              : `ยืนยันการโอนผ่านบัญชีธนาคารกสิกรไทย จำนวน ฿${formatThbServer(total)}`,
+        },
+        {
+          label: 'รับข้อมูลเข้าสู่ระบบจัดส่ง',
+          time: nowStr,
+          detail:
+            deliveryMethod === 'pickup'
+              ? `บันทึกคำสั่งซื้อสำหรับรับที่ ${address}`
+              : 'ทีมคลังสินค้ากำลังตรวจสอบ QC และแพ็กพัสดุกันกระแทก',
+        },
+      ],
+      ownerIp: clientIp,
+      ownerDeviceId: deviceId,
+    };
+
+    existingOrders.unshift(newRecord);
+    writeOrdersToDisk(existingOrders);
+
+    res.status(201).json({
+      order: toPublicOrder(newRecord),
+      deviceToken: signedToken,
+      clientIpMasked: maskIpForDisplay(clientIp),
+    });
+  });
+
+  app.patch('/api/orders/:orderId/advance', verifyMutationOrigin, (req, res) => {
+    const { deviceId } = getOrIssueDeviceId(req, res);
+    const clientIp = extractClientIp(req);
+    const orderId = String(req.params.orderId || '');
+    if (!/^GP-\d{6}$/.test(orderId)) {
+      res.status(400).json({ error: 'รูปแบบหมายเลขคำสั่งซื้อไม่ถูกต้อง' });
+      return;
+    }
+
+    const allOrders = readOrdersFromDisk();
+    const index = allOrders.findIndex(
+      (order) =>
+        order.orderId === orderId &&
+        order.ownerIp === clientIp &&
+        order.ownerDeviceId === deviceId
+    );
+
+    if (index === -1) {
+      res.status(404).json({ error: 'ไม่พบคำสั่งซื้อสำหรับเครื่องและ IP นี้' });
+      return;
+    }
+
+    const order = allOrders[index];
+    if (order.shippingStage === 'cancelled' || order.status === 'cancelled') {
+      res.status(400).json({ error: 'คำสั่งซื้อนี้ถูกยกเลิกแล้ว' });
+      return;
+    }
+
+    const nowStr = new Date().toLocaleString('th-TH');
+    if (order.shippingStage === 'preparing') {
+      order.shippingStage = 'shipped';
+      order.statusHistory.push({
+        label:
+          order.deliveryMethod === 'pickup'
+            ? 'สินค้าพร้อมรับหน้าร้าน'
+            : 'ส่งมอบให้ขนส่งแล้ว',
+        time: nowStr,
+        detail:
+          order.deliveryMethod === 'pickup'
+            ? 'กรุณาแสดงรหัสรับสินค้าที่อาคารบริการนักศึกษา วิทยาลัยอาชีวศึกษาเอเซีย'
+            : `จัดส่งออกแล้ว รหัสติดตามพัสดุ ${order.trackingNumber}`,
+      });
+    } else if (order.shippingStage === 'shipped') {
+      order.shippingStage = 'delivered';
+      order.statusHistory.push({
+        label:
+          order.deliveryMethod === 'pickup'
+            ? 'รับสินค้าเรียบร้อย'
+            : 'จัดส่งสำเร็จ',
+        time: nowStr,
+        detail: 'ลูกค้ารับสินค้าครบถ้วนเรียบร้อยแล้ว',
+      });
+    }
+
+    allOrders[index] = order;
+    writeOrdersToDisk(allOrders);
+
+    res.json({ order: toPublicOrder(order) });
+  });
+
+  app.patch('/api/orders/:orderId/cancel', verifyMutationOrigin, (req, res) => {
+    const { deviceId } = getOrIssueDeviceId(req, res);
+    const clientIp = extractClientIp(req);
+    const orderId = String(req.params.orderId || '');
+    if (!/^GP-\d{6}$/.test(orderId)) {
+      res.status(400).json({ error: 'รูปแบบหมายเลขคำสั่งซื้อไม่ถูกต้อง' });
+      return;
+    }
+    const rawReason =
+      req.body && typeof req.body === 'object' && typeof (req.body as Record<string, unknown>).reason === 'string'
+        ? ((req.body as Record<string, unknown>).reason as string).trim().slice(0, 240)
+        : 'ยกเลิกโดยลูกค้า';
+    const reason = rawReason || 'ยกเลิกโดยลูกค้า';
+
+    const allOrders = readOrdersFromDisk();
+    const index = allOrders.findIndex(
+      (order) =>
+        order.orderId === orderId &&
+        order.ownerIp === clientIp &&
+        order.ownerDeviceId === deviceId
+    );
+
+    if (index === -1) {
+      res.status(404).json({ error: 'ไม่พบคำสั่งซื้อสำหรับเครื่องและ IP นี้' });
+      return;
+    }
+
+    const order = allOrders[index];
+    if (order.status === 'cancelled' || order.shippingStage === 'cancelled') {
+      res.status(400).json({ error: 'คำสั่งซื้อนี้ถูกยกเลิกไปแล้ว' });
+      return;
+    }
+    const cancelledAt = new Date().toLocaleString('th-TH');
+    order.status = 'cancelled';
+    order.paymentStatus = 'cancelled';
+    order.shippingStage = 'cancelled';
+    order.cancelledAt = cancelledAt;
+    order.cancelReason = reason;
+    order.statusHistory.push({
+      label: 'ยกเลิกคำสั่งซื้อ',
+      time: cancelledAt,
+      detail: `ยกเลิกคำสั่งซื้อ (เหตุผล: ${reason})`,
+    });
+
+    allOrders[index] = order;
+    writeOrdersToDisk(allOrders);
+
+    res.json({ order: toPublicOrder(order) });
+  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.resolve(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`GEAR PRO STORE server running on port ${PORT}`);
+  });
+}
+
+startServer();

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
@@ -19,7 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { PRODUCTS, STORE_ASSETS, STORE_CONTACT } from '../data/catalog';
-import { CartItem, OrderReceipt, PageId, Product } from '../types';
+import { CartItem, CreateOrderPayload, OrderReceipt, PageId, Product } from '../types';
 import {
   calculateCartSummary,
   formatThb,
@@ -35,7 +36,91 @@ interface CheckoutPageProps {
   onAddToCart: (product: Product, quantity?: number) => void;
   onClearCart: () => void;
   onNavigate: (page: PageId) => void;
+  onSubmitOrder: (payload: CreateOrderPayload) => Promise<OrderReceipt>;
+  onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
+  onViewTracking: (orderId: string) => void;
 }
+
+const AnimatedSuccessCheckmark: React.FC = () => {
+  const prefersReducedMotion = useReducedMotion();
+
+  return (
+    <div className="relative mx-auto flex h-28 w-28 items-center justify-center">
+      {!prefersReducedMotion && (
+        <>
+          <motion.span
+            aria-hidden="true"
+            initial={{ scale: 0.75, opacity: 0.75 }}
+            animate={{ scale: 1.55, opacity: 0 }}
+            transition={{ delay: 0.35, duration: 1.1, ease: 'easeOut' }}
+            className="absolute inset-2 rounded-full border-2 border-[#10B981]"
+          />
+          <motion.span
+            aria-hidden="true"
+            animate={{ scale: [0.96, 1.06, 0.96], opacity: [0.3, 0.6, 0.3] }}
+            transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute inset-0 rounded-full bg-gradient-to-tr from-[#10B981]/25 via-[#00E5FF]/20 to-[#D6B45A]/20 blur-md"
+          />
+        </>
+      )}
+
+      <motion.svg
+        viewBox="0 0 100 100"
+        className="relative z-10 h-24 w-24 drop-shadow-[0_0_18px_rgba(16,185,129,0.5)]"
+        aria-hidden="true"
+        initial={prefersReducedMotion ? false : { scale: 0.85, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+      >
+        <defs>
+          <linearGradient id="gearpro-check-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#10B981" />
+            <stop offset="65%" stopColor="#00E5FF" />
+            <stop offset="100%" stopColor="#D6B45A" />
+          </linearGradient>
+        </defs>
+
+        <circle
+          cx="50"
+          cy="50"
+          r="42"
+          fill="#0B192C"
+          stroke="rgba(16, 185, 129, 0.22)"
+          strokeWidth="4"
+        />
+
+        <motion.circle
+          cx="50"
+          cy="50"
+          r="42"
+          fill="none"
+          stroke="url(#gearpro-check-grad)"
+          strokeWidth="4.5"
+          strokeLinecap="round"
+          initial={prefersReducedMotion ? { pathLength: 1 } : { pathLength: 0 }}
+          animate={{ pathLength: 1 }}
+          transition={{ duration: 0.55, ease: 'easeOut' }}
+        />
+
+        <motion.path
+          d="M30 51.5 L44 65.5 L71 36.5"
+          fill="none"
+          stroke="#10B981"
+          strokeWidth="6.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          initial={
+            prefersReducedMotion
+              ? { pathLength: 1, opacity: 1 }
+              : { pathLength: 0, opacity: 0 }
+          }
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ delay: 0.3, duration: 0.42, ease: 'easeOut' }}
+        />
+      </motion.svg>
+    </div>
+  );
+};
 
 export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   cart,
@@ -44,6 +129,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   onAddToCart,
   onClearCart,
   onNavigate,
+  onSubmitOrder,
+  onCancelOrder,
+  onViewTracking,
 }) => {
   const [deliveryMethod, setDeliveryMethod] = useState<'shipping' | 'pickup'>('shipping');
   const [paymentMethod, setPaymentMethod] = useState<'promptpay' | 'bank-transfer'>('promptpay');
@@ -52,6 +140,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [address, setAddress] = useState('');
   const [qrSvgDataUrl, setQrSvgDataUrl] = useState<string>('');
   const [copiedBank, setCopiedBank] = useState(false);
+  const [transferConfirmed, setTransferConfirmed] = useState(false);
+  const [transferConfirmedAt, setTransferConfirmedAt] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -83,8 +174,18 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setTimeout(() => setCopiedBank(false), 1500);
   };
 
-  const handlePlaceOrder = (e: React.FormEvent) => {
+  const handleToggleTransferConfirmed = () => {
+    setTransferConfirmed((prev) => {
+      const next = !prev;
+      setTransferConfirmedAt(next ? new Date().toLocaleString('th-TH') : null);
+      return next;
+    });
+    if (formError) setFormError('');
+  };
+
+  const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError('');
 
     if (cart.length === 0) {
@@ -99,33 +200,47 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setFormError('กรุณากรอกที่อยู่สำหรับจัดส่งทั่วประเทศไทย');
       return;
     }
+    if (!transferConfirmed) {
+      setFormError('กรุณากดปุ่ม "โอนเงินเรียบร้อยแล้ว" หลังชำระเงินก่อนกดยืนยันคำสั่งซื้อ');
+      return;
+    }
 
-    const orderId = `GP-${Math.floor(100000 + Math.random() * 900000)}`;
-    const newReceipt: OrderReceipt = {
-      orderId,
-      createdAt: new Date().toLocaleString('th-TH'),
-      customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
-      deliveryMethod,
-      address:
-        deliveryMethod === 'pickup'
-          ? STORE_CONTACT.locationTh
-          : address.trim(),
-      paymentMethod,
-      items: [...cart],
-      subtotal: summary.subtotal,
-      bundleDiscount: summary.bundleDiscount,
-      shippingFee: summary.shippingFee,
-      total: summary.total,
-      freeGiftName: summary.freeGiftName,
-    };
+    const paidAt = transferConfirmedAt ?? new Date().toLocaleString('th-TH');
+    setIsSubmitting(true);
+    try {
+      const createdReceipt = await onSubmitOrder({
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        deliveryMethod,
+        address:
+          deliveryMethod === 'pickup'
+            ? STORE_CONTACT.locationTh
+            : address.trim(),
+        paymentMethod,
+        transferConfirmed: true,
+        paidAt,
+        items: [...cart],
+        bundleDiscount: summary.bundleDiscount,
+        freeGiftName: summary.freeGiftName,
+      });
 
-    setReceipt({ ...newReceipt, status: 'confirmed' });
-    setDraftCancelledNotice(null);
-    onClearCart();
+      setReceipt(createdReceipt);
+      setDraftCancelledNotice(null);
+      setTransferConfirmed(false);
+      setTransferConfirmedAt(null);
+      onClearCart();
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถบันทึกคำสั่งซื้อได้ กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleConfirmCancelOrder = ({
+  const handleConfirmCancelOrder = async ({
     reason,
     restoreToCart,
   }: {
@@ -135,15 +250,25 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setCancelModalOpen(false);
 
     if (receipt) {
-      if (restoreToCart) {
-        receipt.items.forEach((item) => onAddToCart(item.product, item.quantity));
+      try {
+        await onCancelOrder(receipt.orderId, reason);
+        if (restoreToCart) {
+          receipt.items.forEach((item) => onAddToCart(item.product, item.quantity));
+        }
+        const cancelledAt = new Date().toLocaleString('th-TH');
+        setReceipt({
+          ...receipt,
+          status: 'cancelled',
+          paymentStatus: 'cancelled',
+          shippingStage: 'cancelled',
+          cancelledAt,
+          cancelReason: reason,
+        });
+      } catch (err) {
+        setFormError(
+          err instanceof Error ? err.message : 'ไม่สามารถยกเลิกคำสั่งซื้อได้'
+        );
       }
-      setReceipt({
-        ...receipt,
-        status: 'cancelled',
-        cancelledAt: new Date().toLocaleString('th-TH'),
-        cancelReason: reason,
-      });
       return;
     }
 
@@ -151,6 +276,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setCustomerName('');
     setCustomerPhone('');
     setAddress('');
+    setTransferConfirmed(false);
+    setTransferConfirmedAt(null);
     setFormError('');
     setDraftCancelledNotice(`ยกเลิกคำสั่งซื้อเรียบร้อยแล้ว (เหตุผล: ${reason})`);
   };
@@ -163,36 +290,40 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
         <div
           className={`rounded-xl border bg-[#152A42] p-7 sm:p-10 ${
-            isCancelled ? 'border-[#EF4444]/85' : 'border-[#D6B45A]'
+            isCancelled ? 'border-[#EF4444]/85' : 'border-[#10B981]/80 shadow-[0_0_40px_rgba(16,185,129,0.16)]'
           }`}
         >
-          <div
-            className={`flex items-center gap-3 ${
-              isCancelled ? 'text-[#F87171]' : 'text-[#00E5FF]'
-            }`}
-          >
-            {isCancelled ? (
-              <XCircle className="h-8 w-8 shrink-0" />
-            ) : (
-              <CheckCircle2 className="h-8 w-8 shrink-0" />
-            )}
-            <div>
-              <p
-                className={`text-xs font-semibold ${
-                  isCancelled ? 'text-[#F87171]' : 'text-[#D6B45A]'
-                }`}
-              >
-                {isCancelled ? 'ORDER CANCELLED' : 'ORDER CONFIRMED'}
-              </p>
-              <h1 className="font-display text-2xl font-bold text-white">
-                {isCancelled
-                  ? `ยกเลิกคำสั่งซื้อเรียบร้อย #${receipt.orderId}`
-                  : `ยืนยันคำสั่งซื้อเรียบร้อย #${receipt.orderId}`}
-              </h1>
-            </div>
-          </div>
-
           {isCancelled ? (
+            <div className="flex items-center gap-3 text-[#F87171]">
+              <XCircle className="h-9 w-9 shrink-0" />
+              <div>
+                <p className="text-xs font-semibold text-[#F87171]">ORDER CANCELLED</p>
+                <h1 className="font-display text-2xl font-bold text-white">
+                  ยกเลิกคำสั่งซื้อเรียบร้อย #{receipt.orderId}
+                </h1>
+              </div>
+            </div>
+          ) : (
+            <div className="text-center">
+              <AnimatedSuccessCheckmark />
+
+              <div className="mt-4 inline-flex items-center gap-2 rounded-lg border border-[#10B981]/60 bg-[#064E3B]/55 px-4 py-1.5 text-sm font-bold text-[#6EE7B7]">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10B981]" />
+                <span>สถานะการชำระเงิน: จ่ายเงินแล้ว</span>
+              </div>
+
+              <h1 className="mt-3 font-display text-2xl font-bold text-white sm:text-3xl">
+                ยืนยันคำสั่งซื้อสำเร็จ #{receipt.orderId}
+              </h1>
+              <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-[#CBD5E1]">
+                ขอบคุณคุณ <strong className="text-white">{receipt.customerName}</strong>{' '}
+                ข้อมูลการสั่งซื้อและที่อยู่ทั้งหมดของคุณถูกส่งเข้าสู่หน้า{' '}
+                <strong className="text-[#00E5FF]">สถานะการจัดส่ง</strong> เรียบร้อยแล้ว
+              </p>
+            </div>
+          )}
+
+          {isCancelled && (
             <div className="mt-4 rounded-lg border border-[#EF4444]/45 bg-[#450A0A]/40 p-4 text-sm text-[#FECACA]">
               <p>
                 คำสั่งซื้อหมายเลข <strong className="font-mono-num text-white">#{receipt.orderId}</strong>{' '}
@@ -204,18 +335,44 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 </p>
               )}
             </div>
-          ) : (
-            <p className="mt-4 text-sm text-[#CBD5E1]">
-              ขอบคุณคุณ <strong className="text-white">{receipt.customerName}</strong> ที่สั่งซื้อกับ{' '}
-              <strong className="text-[#D6B45A]">GEAR PRO STORE</strong> ทีมงานจะตรวจสอบยอดชำระและแจ้งเลขพัสดุหรือนัดรับสินค้าทางโทรศัพท์{' '}
-              <span className="font-mono-num text-white">{receipt.customerPhone}</span>
-            </p>
           )}
 
-          <div className="mt-6 space-y-2 rounded-lg border border-[#D6B45A]/45 bg-[#0B192C] p-5 text-sm">
-            <div className="flex justify-between">
-              <span className="text-[#CBD5E1]">วัน-เวลาสั่งซื้อ</span>
-              <span className="font-mono-num text-white">{receipt.createdAt}</span>
+          <div className="mt-6 space-y-2.5 rounded-lg border border-[#D6B45A]/45 bg-[#0B192C] p-5 text-sm">
+            <div className="flex justify-between gap-4">
+              <span className="text-[#CBD5E1]">สถานะคำสั่งซื้อ</span>
+              <span
+                className={`inline-flex items-center gap-1.5 font-bold ${
+                  isCancelled ? 'text-[#F87171]' : 'text-[#34D399]'
+                }`}
+              >
+                {isCancelled ? (
+                  <>
+                    <XCircle className="h-4 w-4" />
+                    <span>ยกเลิกแล้ว</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>จ่ายเงินแล้ว · กำลังจัดเตรียมสินค้า</span>
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-[#CBD5E1]">รหัสติดตามสถานะ</span>
+              <span className="font-mono-num font-bold text-[#00E5FF]">
+                {receipt.trackingNumber}
+              </span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-[#CBD5E1]">ผู้รับ / เบอร์โทร</span>
+              <span className="text-right text-white">
+                {receipt.customerName} (<span className="font-mono-num">{receipt.customerPhone}</span>)
+              </span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-[#CBD5E1]">วัน-เวลาแจ้งชำระเงิน</span>
+              <span className="font-mono-num text-white">{receipt.paidAt}</span>
             </div>
             <div className="flex justify-between gap-4">
               <span className="text-[#CBD5E1]">การจัดส่ง</span>
@@ -225,7 +382,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   : `จัดส่งพัสดุทั่วไทย (${receipt.address})`}
               </span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-4">
               <span className="text-[#CBD5E1]">วิธีชำระเงิน</span>
               <span className="text-white">
                 {receipt.paymentMethod === 'promptpay' ? 'PromptPay QR Code' : 'โอนผ่านธนาคารกสิกรไทย'}
@@ -274,7 +431,22 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             </div>
           </div>
 
-          <div className="mt-8 flex flex-wrap items-center gap-3">
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+            {!isCancelled && (
+              <button
+                type="button"
+                onClick={() => {
+                  const orderId = receipt.orderId;
+                  setReceipt(null);
+                  onViewTracking(orderId);
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#00E5FF] bg-gradient-to-r from-[#0284C7] via-[#0EA5E9] to-[#10B981] px-6 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(0,229,255,0.28)] transition-all hover:brightness-110"
+              >
+                <Truck className="h-4 w-4" />
+                <span>ดูสถานะการจัดส่ง</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -674,7 +846,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 onClick={() => setPaymentMethod('promptpay')}
                 className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-colors ${
                   paymentMethod === 'promptpay'
-                    ? 'bg-[#152A42] text-[#D6B45A] border border-[#D6B45A]/60'
+                    ? 'border border-[#D6B45A]/60 bg-[#152A42] text-[#D6B45A]'
                     : 'text-[#CBD5E1] hover:text-white'
                 }`}
               >
@@ -686,7 +858,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 onClick={() => setPaymentMethod('bank-transfer')}
                 className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-colors ${
                   paymentMethod === 'bank-transfer'
-                    ? 'bg-[#152A42] text-[#D6B45A] border border-[#D6B45A]/60'
+                    ? 'border border-[#D6B45A]/60 bg-[#152A42] text-[#D6B45A]'
                     : 'text-[#CBD5E1] hover:text-white'
                 }`}
               >
@@ -744,13 +916,65 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               </div>
             )}
 
-            <div className="mt-5 space-y-2.5">
+            {/* Step 2: Explicit Transfer Confirmation Button */}
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={handleToggleTransferConfirmed}
+                aria-pressed={transferConfirmed}
+                className={`flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition-all ${
+                  transferConfirmed
+                    ? 'border-[#10B981] bg-[#064E3B]/45 text-white shadow-[0_0_18px_rgba(16,185,129,0.22)]'
+                    : 'border-[#00E5FF]/55 bg-[#0B192C] text-[#CBD5E1] hover:border-[#00E5FF] hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <CheckCircle2
+                    className={`h-5 w-5 shrink-0 ${
+                      transferConfirmed ? 'text-[#34D399]' : 'text-[#00E5FF]'
+                    }`}
+                  />
+                  <span>
+                    <span className="block text-xs font-bold text-white">
+                      {transferConfirmed
+                        ? 'โอนเงินเรียบร้อยแล้ว (พร้อมยืนยันคำสั่งซื้อ)'
+                        : 'โอนเงินเรียบร้อยแล้ว'}
+                    </span>
+                    <span className="block text-[11px] text-[#CBD5E1]">
+                      {transferConfirmed && transferConfirmedAt
+                        ? `บันทึกการโอนเมื่อ ${transferConfirmedAt}`
+                        : 'เมื่อชำระเงินเสร็จแล้ว กดปุ่มนี้ก่อนยืนยันคำสั่งซื้อ'}
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className={`shrink-0 rounded px-2.5 py-1 text-[11px] font-bold ${
+                    transferConfirmed
+                      ? 'bg-[#10B981]/25 text-[#6EE7B7]'
+                      : 'border border-white/15 bg-[#152A42] text-[#00E5FF]'
+                  }`}
+                >
+                  {transferConfirmed ? 'ยืนยันแล้ว' : 'กดแจ้งโอน'}
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-3 space-y-2.5">
               <button
                 type="submit"
                 form="checkout-form"
-                className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A] bg-gradient-to-r from-[#2196F3] to-[#D946EF] px-6 py-3 text-sm font-bold text-white transition-all hover:brightness-110"
+                disabled={isSubmitting}
+                className={`inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-6 py-3 text-sm font-bold text-white transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-70 ${
+                  transferConfirmed
+                    ? 'border-[#10B981] bg-gradient-to-r from-[#059669] via-[#0EA5E9] to-[#2196F3] shadow-[0_0_20px_rgba(16,185,129,0.28)]'
+                    : 'border-[#D6B45A] bg-gradient-to-r from-[#2196F3] to-[#D946EF]'
+                }`}
               >
-                <span>ยืนยันคำสั่งซื้อ (฿{formatThb(summary.total)})</span>
+                <span>
+                  {isSubmitting
+                    ? 'กำลังบันทึกคำสั่งซื้อ...'
+                    : `ยืนยันคำสั่งซื้อ (฿${formatThb(summary.total)})`}
+                </span>
               </button>
 
               {cart.length > 0 && (

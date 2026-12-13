@@ -198,7 +198,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 1: Hero Section (ส่วนหัวและคำโปรยหลัก)                       */}
       {/* =================================================================== */}
-      <section className="border-b border-[#D6B45A]/40 bg-[#0B192C]">
+      <section className="border-b border-[#D6B45A]/40 bg-[var(--page-canvas-primary)]">
         <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
           <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
             {/* Left Copy & Brand Identity */}
@@ -291,7 +291,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 2: About Us & Unique Value (เกี่ยวกับเรา / จุดเด่นของธุรกิจ) */}
       {/* =================================================================== */}
-      <section className="border-b border-[#D6B45A]/25 bg-[#0E1E33] py-14">
+      <section className="border-b border-[#D6B45A]/25 bg-[var(--page-canvas-alt)] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
             <div className="lg:col-span-5">
@@ -367,7 +367,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 3: Services / Products Highlight (บริการหรือสินค้าหลัก)       */}
       {/* =================================================================== */}
-      <section className="border-b border-[#D6B45A]/25 bg-[#0B192C] py-14">
+      <section className="border-b border-[#D6B45A]/25 bg-[var(--page-canvas-primary)] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
@@ -451,7 +451,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 4: Social Proof & Testimonials (ผลงาน ความน่าเชื่อถือ และรีวิว) */}
       {/* =================================================================== */}
-      <section className="border-b border-[#D6B45A]/25 bg-[#0E1E33] py-14">
+      <section className="border-b border-[#D6B45A]/25 bg-[var(--page-canvas-alt)] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="text-center">
             <p className="text-xs font-semibold tracking-wider text-[#D6B45A]">
@@ -562,7 +562,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 5: How It Works / Process (กระบวนการทำงาน 4 ขั้นตอน)        */}
       {/* =================================================================== */}
-      <section className="border-b border-[#D6B45A]/25 bg-[#0B192C] py-14">
+      <section className="border-b border-[#D6B45A]/25 bg-[var(--page-canvas-primary)] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
@@ -615,7 +615,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 6: Call to Action (ส่วนกระตุ้นการตัดสินใจ - CTA)             */}
       {/* =================================================================== */}
-      <section className="border-b border-[#D6B45A]/30 bg-[#0E1E33] py-14">
+      <section className="border-b border-[#D6B45A]/30 bg-[var(--page-canvas-alt)] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="rounded-2xl border border-[#D6B45A] bg-gradient-to-br from-[#152A42] via-[#102238] to-[#1A1A3E] p-7 sm:p-10 lg:p-12">
             <div className="flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-center">
@@ -678,7 +678,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* =================================================================== */}
       {/* Section 7: Contact, Location Pin & Privacy Info (ติดต่อและตำแหน่งร้าน) */}
       {/* =================================================================== */}
-      <section className="bg-[#0B192C] py-14">
+      <section className="bg-[var(--page-canvas-primary)] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
             {/* Contact Channels & Hours */}

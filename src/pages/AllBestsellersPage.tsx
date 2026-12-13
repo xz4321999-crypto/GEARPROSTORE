@@ -118,9 +118,9 @@ export const AllBestsellersPage: React.FC<AllBestsellersPageProps> = ({
   );
 
   return (
-    <div className="bg-[#0B192C]">
+    <div className="bg-[var(--page-canvas-primary)]">
       {/* Hero Banner with Fiery Bestseller Border */}
-      <section className="border-b border-[#EF4444]/35 bg-[#081323] py-10 sm:py-12">
+      <section className="border-b border-[#EF4444]/35 bg-[var(--page-canvas-deep)] py-10 sm:py-12">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="relative">
             <div

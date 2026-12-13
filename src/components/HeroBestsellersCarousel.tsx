@@ -196,7 +196,7 @@ export const HeroBestsellersCarousel: React.FC<HeroBestsellersCarouselProps> = (
     }, 3600);
 
     return () => window.clearInterval(timer);
-  }, [isAutoPlaying, isHovered, groups, groupIndex]);
+  }, [isAutoPlaying, isHovered, view360, groups, groupIndex]);
 
   if (!activeGroup || !activeProduct) return null;
 

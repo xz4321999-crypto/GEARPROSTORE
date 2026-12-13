@@ -17,7 +17,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenPrivacyPolicy 
   };
 
   return (
-    <footer className="bg-[#081220] text-[#CBD5E1]">
+    <footer className="relative z-10 bg-[var(--page-footer-bg)] text-[#CBD5E1]">
       <RgbLightStrip variant="edge" />
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
@@ -104,6 +104,15 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenPrivacyPolicy 
                   className="hover:text-white transition-colors"
                 >
                   คำสั่งซื้อและการชำระเงิน
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => handleNav(PageId.Tracking)}
+                  className="hover:text-white transition-colors"
+                >
+                  สถานะการจัดส่งสินค้า
                 </button>
               </li>
               <li>

@@ -29,10 +29,22 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [addedFeedback, setAddedFeedback] = useState(false);
   const [viewMode, setViewMode] = useState<'photo' | '360'>('photo');
+  const feedbackTimerRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     setQuantity(1);
     setViewMode('photo');
+    setAddedFeedback(false);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
   }, [product?.id]);
 
   if (!product) return null;
@@ -40,7 +52,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const handleAdd = () => {
     onAddToCart(product, quantity);
     setAddedFeedback(true);
-    setTimeout(() => setAddedFeedback(false), 1200);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setAddedFeedback(false);
+      feedbackTimerRef.current = null;
+    }, 1200);
   };
 
   return (

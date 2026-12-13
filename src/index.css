@@ -4,6 +4,10 @@
   :root {
     --bg-primary: #0B192C;
     --bg-card: #152A42;
+    --page-canvas-primary: #0B192C;
+    --page-canvas-alt: #0E1E33;
+    --page-canvas-deep: #081323;
+    --page-footer-bg: #081220;
     --accent-gold: #D6B45A;
     --accent-blue: #2196F3;
     --accent-cyan: #00E5FF;
@@ -439,3 +443,31 @@
     scroll-behavior: auto;
   }
 }
+
+/* ========================================================================= */
+/* Seasonal Christmas Snow Background (Background-only, toggled via class)   */
+/* ========================================================================= */
+html.theme-christmas-snow {
+  --page-canvas-primary: rgba(11, 25, 44, 0.24);
+  --page-canvas-alt: rgba(14, 30, 51, 0.28);
+  --page-canvas-deep: rgba(8, 19, 35, 0.4);
+  --page-footer-bg: rgba(8, 18, 32, 0.72);
+}
+
+.christmas-winter-backdrop {
+  background:
+    radial-gradient(ellipse 80% 55% at 15% 0%, rgba(56, 189, 248, 0.14) 0%, transparent 62%),
+    radial-gradient(ellipse 70% 50% at 85% 6%, rgba(214, 180, 90, 0.11) 0%, transparent 58%),
+    radial-gradient(ellipse 90% 55% at 50% 100%, rgba(16, 185, 129, 0.1) 0%, transparent 65%),
+    linear-gradient(180deg, #061323 0%, #0A1D35 42%, #0D2744 78%, #071729 100%);
+}
+
+.christmas-winter-aurora {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 22% 18%, rgba(186, 230, 253, 0.08) 0%, transparent 38%),
+    radial-gradient(circle at 78% 24%, rgba(253, 224, 71, 0.06) 0%, transparent 36%),
+    radial-gradient(circle at 52% 72%, rgba(20, 184, 166, 0.06) 0%, transparent 44%);
+}
+

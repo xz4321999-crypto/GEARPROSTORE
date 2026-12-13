@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { CartDrawer } from './components/CartDrawer';
 import { CartToastItem, CartToastStack } from './components/CartToast';
+import { ChristmasSnowBackground } from './components/ChristmasSnowBackground';
 import { Footer } from './components/Footer';
 import { IntroSplash } from './components/IntroSplash';
 import { Navbar } from './components/Navbar';
@@ -17,6 +18,7 @@ import {
   YouTubeMusicPlayer,
   YouTubeMusicPlayerHandle,
 } from './components/YouTubeMusicPlayer';
+import { CHRISTMAS_SNOW_THEME_ENABLED } from './config/seasonalTheme';
 import { PRODUCTS } from './data/catalog';
 import { AllBestsellersPage } from './pages/AllBestsellersPage';
 import { CatalogPage } from './pages/CatalogPage';
@@ -25,7 +27,15 @@ import { CheckoutPage } from './pages/CheckoutPage';
 import { ContactPage } from './pages/ContactPage';
 import { HomePage } from './pages/HomePage';
 import { PromotionsPage } from './pages/PromotionsPage';
-import { CartItem, CategoryId, PageId, Product } from './types';
+import { TrackingPage } from './pages/TrackingPage';
+import {
+  CartItem,
+  CategoryId,
+  CreateOrderPayload,
+  OrderReceipt,
+  PageId,
+  Product,
+} from './types';
 import { SevenGroupId } from './utils/productTypes';
 
 const CART_STORAGE_KEY = 'gear_pro_store_cart_v1';
@@ -35,6 +45,10 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>(CategoryId.All);
   const [selectedBestsellerGroup, setSelectedBestsellerGroup] = useState<'ALL' | SevenGroupId>('ALL');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [orders, setOrders] = useState<OrderReceipt[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(true);
+  const [clientIpMasked, setClientIpMasked] = useState<string | null>(null);
+  const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [modalProduct, setModalProduct] = useState<Product | null>(null);
   const [privacyOpen, setPrivacyOpen] = useState(false);
@@ -45,6 +59,75 @@ export default function App() {
   const [toasts, setToasts] = useState<CartToastItem[]>([]);
   const toastTimersRef = useRef<Record<string, number>>({});
   const musicPlayerRef = useRef<YouTubeMusicPlayerHandle>(null);
+  const deviceTokenRef = useRef<string | null>(null);
+
+  const buildApiHeaders = useCallback((includeJson = false): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (deviceTokenRef.current) {
+      headers.Authorization = `Bearer ${deviceTokenRef.current}`;
+    }
+    if (includeJson) {
+      headers['Content-Type'] = 'application/json';
+    }
+    return headers;
+  }, []);
+
+  const fetchOrders = useCallback(async () => {
+    setOrdersLoading(true);
+    try {
+      const response = await fetch('/api/orders', {
+        method: 'GET',
+        credentials: 'include',
+        headers: buildApiHeaders(false),
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        orders?: OrderReceipt[];
+        deviceToken?: string;
+        clientIpMasked?: string;
+      };
+      if (typeof data.deviceToken === 'string') {
+        deviceTokenRef.current = data.deviceToken;
+      }
+      if (typeof data.clientIpMasked === 'string') {
+        setClientIpMasked(data.clientIpMasked);
+      }
+      if (Array.isArray(data.orders)) {
+        setOrders(data.orders);
+      }
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, [buildApiHeaders]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      'theme-christmas-snow',
+      CHRISTMAS_SNOW_THEME_ENABLED
+    );
+    return () => {
+      document.documentElement.classList.remove('theme-christmas-snow');
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('gear_pro_store_orders_v1');
+    } catch {
+      // Ignore storage errors
+    }
+    void fetchOrders();
+  }, [fetchOrders]);
+
+  useEffect(() => {
+    if (activePage === PageId.Tracking) {
+      void fetchOrders();
+    }
+  }, [activePage, fetchOrders]);
 
   const handleToggleMusic = useCallback(() => {
     if (isMusicPlaying) {
@@ -217,10 +300,83 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSubmitOrder = async (payload: CreateOrderPayload): Promise<OrderReceipt> => {
+    const response = await fetch('/api/orders', {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildApiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+
+    const data = (await response.json()) as {
+      order?: OrderReceipt;
+      deviceToken?: string;
+      clientIpMasked?: string;
+      error?: string;
+    };
+
+    if (!response.ok || !data.order) {
+      throw new Error(data.error || 'ไม่สามารถบันทึกคำสั่งซื้อได้ กรุณาลองใหม่อีกครั้ง');
+    }
+
+    if (typeof data.deviceToken === 'string') {
+      deviceTokenRef.current = data.deviceToken;
+    }
+    if (typeof data.clientIpMasked === 'string') {
+      setClientIpMasked(data.clientIpMasked);
+    }
+
+    const createdOrder = data.order;
+    setOrders((prev) => [createdOrder, ...prev]);
+    setHighlightedOrderId(createdOrder.orderId);
+    return createdOrder;
+  };
+
+  const handleCancelOrder = async (orderId: string, reason: string) => {
+    const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: buildApiHeaders(true),
+      body: JSON.stringify({ reason }),
+    });
+    const data = (await response.json()) as { order?: OrderReceipt; error?: string };
+    if (!response.ok || !data.order) {
+      throw new Error(data.error || 'ไม่สามารถยกเลิกคำสั่งซื้อได้');
+    }
+    const updated = data.order;
+    setOrders((prev) =>
+      prev.map((order) => (order.orderId === orderId ? updated : order))
+    );
+  };
+
+  const handleAdvanceShippingStage = async (orderId: string) => {
+    const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/advance`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: buildApiHeaders(true),
+    });
+    const data = (await response.json()) as { order?: OrderReceipt; error?: string };
+    if (!response.ok || !data.order) {
+      throw new Error(data.error || 'ไม่สามารถอัปเดตสถานะการจัดส่งได้');
+    }
+    const updated = data.order;
+    setOrders((prev) =>
+      prev.map((order) => (order.orderId === orderId ? updated : order))
+    );
+  };
+
+  const handleViewTracking = (orderId: string) => {
+    setHighlightedOrderId(orderId);
+    setActivePage(PageId.Tracking);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B192C] text-white">
+    <div className="relative flex min-h-screen flex-col bg-[var(--page-canvas-primary)] text-white">
+      {CHRISTMAS_SNOW_THEME_ENABLED && <ChristmasSnowBackground />}
+
       <Navbar
         activePage={activePage}
         onNavigate={setActivePage}
@@ -237,7 +393,7 @@ export default function App() {
         onNextTrack={handleNextTrack}
       />
 
-      <main className="flex-1">
+      <main className="relative z-10 flex-1">
         {activePage === PageId.Home && (
           <HomePage
             onNavigate={(page) => {
@@ -301,6 +457,24 @@ export default function App() {
             onAddToCart={handleAddToCart}
             onClearCart={handleClearCart}
             onNavigate={setActivePage}
+            onSubmitOrder={handleSubmitOrder}
+            onCancelOrder={handleCancelOrder}
+            onViewTracking={handleViewTracking}
+          />
+        )}
+
+        {activePage === PageId.Tracking && (
+          <TrackingPage
+            orders={orders}
+            isLoading={ordersLoading}
+            clientIpMasked={clientIpMasked}
+            highlightedOrderId={highlightedOrderId}
+            onAdvanceShippingStage={handleAdvanceShippingStage}
+            onCancelOrder={handleCancelOrder}
+            onNavigate={(page) => {
+              setActivePage(page);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 

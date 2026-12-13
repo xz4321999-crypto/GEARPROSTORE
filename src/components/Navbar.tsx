@@ -128,6 +128,7 @@ const NAV_ITEMS: {
   { id: PageId.CategoriesBrands, label: 'หมวดหมู่ & ยี่ห้อ', icon: Layers },
   { id: PageId.Promotions, label: 'โปรโมชั่นมาแรง', icon: Sparkles },
   { id: PageId.Checkout, label: 'คำสั่งซื้อ', icon: ClipboardList },
+  { id: PageId.Tracking, label: 'สถานะการจัดส่ง', icon: Truck },
   { id: PageId.Contact, label: 'ติดต่อเรา', icon: PhoneCall },
 ];
 
@@ -330,7 +331,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Zone 2: Framed Nav Rail with Dropdown Menu & Sliding Active Indicator */}
         <nav
           aria-label="เมนูหลัก"
-          className="hidden items-center gap-0.5 rounded-xl border border-[#D6B45A]/30 bg-[#0B192C]/85 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] lg:flex xl:gap-1 xl:p-1.5"
+          className="hidden items-center gap-0.5 rounded-xl border border-[#D6B45A]/30 bg-[#0B192C]/85 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] xl:flex xl:gap-0.5 2xl:gap-1 2xl:p-1.5"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -350,7 +351,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     onClick={handleDropdownButtonClick}
                     aria-expanded={dropdownOpen}
                     aria-haspopup="menu"
-                    className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:gap-1.5 xl:px-3 xl:text-[13px] ${
+                    className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:gap-1 xl:px-2 xl:text-[11.5px] 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
                       isActive || dropdownOpen
                         ? 'text-white'
                         : 'text-[#CBD5E1] hover:bg-white/5 hover:text-white'
@@ -493,7 +494,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectPage(item.id)}
-                className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:gap-1.5 xl:px-3 xl:text-[13px] ${
+                className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:gap-1 xl:px-2 xl:text-[11.5px] 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
                   isActive
                     ? 'text-white'
                     : 'text-[#CBD5E1] hover:bg-white/5 hover:text-white'
@@ -562,14 +563,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'ปิดเมนู' : 'เปิดเมนู'}
             aria-expanded={mobileMenuOpen}
-            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#D6B45A]/40 bg-[#152A42] text-white lg:hidden"
+            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#D6B45A]/40 bg-[#152A42] text-white xl:hidden"
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
 
           <span
             aria-hidden="true"
-            className="hidden h-6 w-px bg-white/15 lg:block"
+            className="hidden h-6 w-px bg-white/15 xl:block"
           />
 
           {/* Far-Right Background Music Toggle (with Hover Volume Popup) + Playlist Picker */}
@@ -634,7 +635,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </span>
                 )}
 
-                <span className="hidden sm:inline">
+                <span className="hidden 2xl:inline">
                   {isMusicPlaying ? 'ปิดเพลง' : 'เปิดเพลง'}
                 </span>
               </button>
@@ -816,7 +817,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {mobileMenuOpen && (
         <nav
           aria-label="เมนูมือถือ"
-          className="relative z-20 border-t border-[#D6B45A]/30 bg-[#0B192C] px-4 py-3 lg:hidden"
+          className="relative z-20 border-t border-[#D6B45A]/30 bg-[#0B192C] px-4 py-3 xl:hidden"
         >
           <div className="flex flex-col gap-1.5">
             {NAV_ITEMS.map((item) => {
