@@ -366,12 +366,43 @@ function resolveSafeAdminOrderEndpoint(): URL | null {
   }
 }
 
+function readEnvSecret(...names: string[]): string | undefined {
+  for (const name of names) {
+    const raw = process.env[name]?.trim();
+    if (raw && raw.length > 0) {
+      return raw;
+    }
+  }
+  return undefined;
+}
+
+function getAdminBridgeSecrets(): {
+  connectionKey?: string;
+  webhookSecret?: string;
+  configured: boolean;
+} {
+  const connectionKey = readEnvSecret(
+    'ADMIN_CONNECTION_KEY',
+    'X_CONNECTION_KEY',
+    'CONNECTION_KEY'
+  );
+  const webhookSecret = readEnvSecret(
+    'ADMIN_WEBHOOK_SECRET',
+    'X_WEBHOOK_SECRET',
+    'WEBHOOK_SECRET'
+  );
+  return {
+    connectionKey,
+    webhookSecret,
+    configured: Boolean(connectionKey || webhookSecret),
+  };
+}
+
 function buildAdminBridgeHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  const connectionKey = process.env.ADMIN_CONNECTION_KEY?.trim();
-  const webhookSecret = process.env.ADMIN_WEBHOOK_SECRET?.trim();
+  const { connectionKey, webhookSecret } = getAdminBridgeSecrets();
   if (connectionKey) {
     headers['x-connection-key'] = connectionKey;
   }
@@ -428,6 +459,7 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     customerName: record.customerName,
     customerPhone: record.customerPhone,
     customerContact: record.customerPhone,
+    deliveryMethod: record.deliveryMethod,
     shippingAddress: record.address,
     shippingMethod:
       record.deliveryMethod === 'pickup'
@@ -445,9 +477,12 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
       quantity: item.quantity,
       unitPriceTHB: item.product.price,
     })),
+    subtotalTHB: record.subtotal,
     discountTHB: record.bundleDiscount,
     discountLabel: record.bundleDiscount > 0 ? 'ส่วนลด Bundle 15%' : undefined,
     shippingFeeTHB: record.shippingFee,
+    totalTHB: record.total,
+    freeGiftName: record.freeGiftName,
     notes: noteParts.join(' · '),
     trackingNumber: record.trackingNumber,
     shippingStage: record.shippingStage,
@@ -455,15 +490,33 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
   };
 }
 
-async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<{
+export interface AdminSyncResult {
   attempted: boolean;
   synced: boolean;
   statusCode?: number;
   error?: string;
-}> {
+  syncedAt?: string;
+}
+
+async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<AdminSyncResult> {
   const endpoint = resolveSafeAdminOrderEndpoint();
   if (!endpoint) {
-    return { attempted: false, synced: false };
+    return {
+      attempted: false,
+      synced: false,
+      error: 'URL ปลายทางของเว็บแอดมินไม่ถูกต้อง (ต้องเป็น https://)',
+    };
+  }
+
+  const { configured } = getAdminBridgeSecrets();
+  if (!configured) {
+    return {
+      attempted: false,
+      synced: false,
+      statusCode: 401,
+      error:
+        'เซิร์ฟเวอร์นี้ยังไม่ได้ตั้งค่า ADMIN_CONNECTION_KEY ใน Environment Variables จึงยังส่งเข้าเว็บแอดมินไม่ได้',
+    };
   }
 
   try {
@@ -482,17 +535,22 @@ async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<{
           error = body.error.slice(0, 180);
         }
       } catch {
-        // ignore non-JSON body
+        error = `เว็บแอดมินตอบกลับ HTTP ${response.status}`;
       }
     }
     return {
       attempted: true,
       synced: response.ok,
       statusCode: response.status,
+      ...(response.ok ? { syncedAt: new Date().toLocaleString('th-TH') } : {}),
       ...(error ? { error } : {}),
     };
   } catch {
-    return { attempted: true, synced: false };
+    return {
+      attempted: true,
+      synced: false,
+      error: 'ไม่สามารถเชื่อมต่อกับเว็บแอดมินได้ในขณะนี้',
+    };
   }
 }
 
@@ -871,9 +929,174 @@ export async function handleCancelOrder(
   sendJson(res, 200, { order: toPublicOrder(order) });
 }
 
+export function handleGetBridgeStatus(res: ServerResponse): void {
+  const endpoint = resolveSafeAdminOrderEndpoint();
+  const { configured } = getAdminBridgeSecrets();
+  sendJson(res, 200, {
+    ok: true,
+    configured,
+    targetHost: endpoint?.host || null,
+    ephemeral: IS_EPHEMERAL_STORAGE,
+  });
+}
+
+export async function handleSyncOrderToAdmin(
+  req: ApiRequestLike,
+  res: ServerResponse,
+  rawOrderId: string
+): Promise<void> {
+  if (!isAllowedMutationOrigin(req)) {
+    sendJson(res, 403, { error: 'ไม่อนุญาตให้ส่งคำขอข้ามโดเมนโดยไม่ได้รับอนุญาต' });
+    return;
+  }
+
+  const { deviceId } = getOrIssueDeviceId(req, res);
+  const clientIp = extractClientIp(req);
+  const orderId = String(rawOrderId || '');
+  if (!/^GP-\d{6}$/.test(orderId)) {
+    sendJson(res, 400, { error: 'รูปแบบหมายเลขคำสั่งซื้อไม่ถูกต้อง' });
+    return;
+  }
+
+  const allOrders = readOrdersFromDisk();
+  let targetOrder = allOrders.find(
+    (order) =>
+      order.orderId === orderId &&
+      order.ownerIp === clientIp &&
+      order.ownerDeviceId === deviceId
+  );
+
+  if (!targetOrder && IS_EPHEMERAL_STORAGE) {
+    const body = await readJsonBody(req);
+    const fallbackOrder =
+      body && body.order && typeof body.order === 'object'
+        ? (body.order as Record<string, unknown>)
+        : null;
+    if (fallbackOrder && fallbackOrder.orderId === orderId && Array.isArray(fallbackOrder.items)) {
+      const sanitizedItems: OrderItemRecord[] = [];
+      for (const rawItem of fallbackOrder.items.slice(0, 50)) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const itemObj = rawItem as Record<string, unknown>;
+        const prodObj =
+          itemObj.product && typeof itemObj.product === 'object'
+            ? (itemObj.product as Record<string, unknown>)
+            : null;
+        const qty = Number(itemObj.quantity);
+        const price = prodObj ? Number(prodObj.price) : NaN;
+        if (
+          !prodObj ||
+          typeof prodObj.id !== 'string' ||
+          typeof prodObj.name !== 'string' ||
+          !Number.isInteger(qty) ||
+          qty < 1 ||
+          qty > 99 ||
+          !Number.isFinite(price) ||
+          price < 0
+        ) {
+          continue;
+        }
+        sanitizedItems.push({
+          product: {
+            id: prodObj.id.slice(0, 80),
+            name: prodObj.name.slice(0, 160),
+            brand: typeof prodObj.brand === 'string' ? prodObj.brand.slice(0, 80) : '',
+            category: typeof prodObj.category === 'string' ? prodObj.category.slice(0, 40) : 'mice-pads',
+            categoryLabelTh:
+              typeof prodObj.categoryLabelTh === 'string' ? prodObj.categoryLabelTh.slice(0, 80) : '',
+            categoryLabelEn:
+              typeof prodObj.categoryLabelEn === 'string' ? prodObj.categoryLabelEn.slice(0, 80) : '',
+            price,
+            connectivity:
+              typeof prodObj.connectivity === 'string' ? prodObj.connectivity.slice(0, 80) : '',
+            specs: [],
+            descriptionTh: '',
+            warranty: '',
+            boxContents: '',
+            image: '',
+            isWirelessHeadset: Boolean(prodObj.isWirelessHeadset),
+            isBestseller: Boolean(prodObj.isBestseller),
+          },
+          quantity: qty,
+        });
+      }
+      if (sanitizedItems.length > 0) {
+        const deliveryMethod =
+          fallbackOrder.deliveryMethod === 'pickup' ? 'pickup' : 'shipping';
+        const paymentMethod =
+          fallbackOrder.paymentMethod === 'bank-transfer' ? 'bank-transfer' : 'promptpay';
+        const subtotal = sanitizedItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+        const mouseItem = sanitizedItems.find((i) => i.product.id === 'logitech-g-pro-x-superlight-2');
+        const keyboardItem = sanitizedItems.find((i) => i.product.id === 'keychron-k2-max');
+        const bundleCount =
+          mouseItem && keyboardItem ? Math.min(mouseItem.quantity, keyboardItem.quantity) : 0;
+        const bundleUnitPrice =
+          (mouseItem?.product.price ?? 0) + (keyboardItem?.product.price ?? 0);
+        const bundleDiscount = Math.min(subtotal, Math.round(bundleCount * bundleUnitPrice * 0.15));
+        const afterDiscount = Math.max(0, subtotal - bundleDiscount);
+        const shippingFee = deliveryMethod === 'pickup' || afterDiscount >= 2500 ? 0 : 50;
+        const total = afterDiscount + shippingFee;
+        const orderNum = orderId.replace('GP-', '');
+        targetOrder = {
+          orderId,
+          createdAt:
+            typeof fallbackOrder.createdAt === 'string'
+              ? fallbackOrder.createdAt.slice(0, 60)
+              : new Date().toLocaleString('th-TH'),
+          customerName:
+            typeof fallbackOrder.customerName === 'string'
+              ? fallbackOrder.customerName.trim().slice(0, 120)
+              : 'ลูกค้า',
+          customerPhone:
+            typeof fallbackOrder.customerPhone === 'string'
+              ? fallbackOrder.customerPhone.trim().slice(0, 40)
+              : '-',
+          deliveryMethod,
+          address:
+            deliveryMethod === 'pickup'
+              ? 'วิทยาลัยอาชีวศึกษาเอเซีย (ร้านอยู่ภายในโรงเรียน)'
+              : typeof fallbackOrder.address === 'string'
+                ? fallbackOrder.address.trim().slice(0, 400)
+                : '-',
+          paymentMethod,
+          items: sanitizedItems,
+          subtotal,
+          bundleDiscount,
+          shippingFee,
+          total,
+          freeGiftName: sanitizedItems.some((i) => i.product.isWirelessHeadset)
+            ? 'SteelSeries QcK Gaming Mousepad (แถมฟรีจากโปรหูฟังไร้สาย)'
+            : null,
+          status: 'confirmed',
+          paymentStatus: 'paid',
+          paidAt:
+            typeof fallbackOrder.paidAt === 'string'
+              ? fallbackOrder.paidAt.slice(0, 60)
+              : new Date().toLocaleString('th-TH'),
+          shippingStage: 'preparing',
+          trackingNumber:
+            deliveryMethod === 'pickup' ? `PICKUP-${orderNum}` : `GP-TH${orderNum}`,
+          statusHistory: [],
+          ownerIp: clientIp,
+          ownerDeviceId: deviceId,
+        };
+      }
+    }
+  }
+
+  if (!targetOrder) {
+    sendJson(res, 404, { error: 'ไม่พบคำสั่งซื้อสำหรับเครื่องและ IP นี้' });
+    return;
+  }
+
+  const adminSync = await forwardOrderToAdminSite(targetOrder);
+  sendJson(res, adminSync.synced ? 200 : 502, { adminSync });
+}
+
 export function handleGetAdminOrders(req: ApiRequestLike, res: ServerResponse): void {
-  const expectedConnectionKey = process.env.ADMIN_CONNECTION_KEY?.trim();
-  const expectedWebhookSecret = process.env.ADMIN_WEBHOOK_SECRET?.trim();
+  const {
+    connectionKey: expectedConnectionKey,
+    webhookSecret: expectedWebhookSecret,
+  } = getAdminBridgeSecrets();
   if (!expectedConnectionKey && !expectedWebhookSecret) {
     sendJson(res, 503, {
       error: 'ยังไม่ได้ตั้งค่า ADMIN_CONNECTION_KEY หรือ ADMIN_WEBHOOK_SECRET บนเซิร์ฟเวอร์',

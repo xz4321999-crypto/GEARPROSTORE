@@ -7,7 +7,9 @@ import {
   handleCancelOrder,
   handleCreateOrder,
   handleGetAdminOrders,
+  handleGetBridgeStatus,
   handleGetOrders,
+  handleSyncOrderToAdmin,
 } from './api/_lib/ordersCore.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -16,6 +18,10 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json({ limit: '512kb' }));
+
+  app.get('/api/bridge/status', (_req, res) => {
+    handleGetBridgeStatus(res);
+  });
 
   app.get('/api/orders', (req, res) => {
     handleGetOrders(req as unknown as ApiRequestLike, res);
@@ -27,6 +33,14 @@ async function startServer() {
 
   app.post('/api/orders', (req, res) => {
     void handleCreateOrder(req as unknown as ApiRequestLike, res);
+  });
+
+  app.post('/api/orders/:orderId/sync-admin', (req, res) => {
+    void handleSyncOrderToAdmin(
+      req as unknown as ApiRequestLike,
+      res,
+      String(req.params.orderId || '')
+    );
   });
 
   app.patch('/api/orders/:orderId/advance', (req, res) => {

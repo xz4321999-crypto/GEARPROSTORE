@@ -32,6 +32,7 @@ import { HomePage } from './pages/HomePage';
 import { PromotionsPage } from './pages/PromotionsPage';
 import { TrackingPage } from './pages/TrackingPage';
 import {
+  AdminSyncStatus,
   CartItem,
   CategoryId,
   CreateOrderPayload,
@@ -335,6 +336,7 @@ export default function App() {
       order?: OrderReceipt;
       deviceToken?: string;
       clientIpMasked?: string;
+      adminSync?: AdminSyncStatus;
       error?: string;
     }>(response);
 
@@ -352,10 +354,40 @@ export default function App() {
       setClientIpMasked(data.clientIpMasked);
     }
 
-    const createdOrder = data.order;
+    const createdOrder: OrderReceipt = {
+      ...data.order,
+      ...(data.adminSync ? { adminSync: data.adminSync } : {}),
+    };
     setOrders((prev) => [createdOrder, ...prev]);
     setHighlightedOrderId(createdOrder.orderId);
     return createdOrder;
+  };
+
+  const handleRetryAdminSync = async (order: OrderReceipt): Promise<AdminSyncStatus> => {
+    const response = await fetch(
+      `/api/orders/${encodeURIComponent(order.orderId)}/sync-admin`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildApiHeaders(true),
+        body: JSON.stringify({ order }),
+      }
+    );
+    const data = await safeReadJson<{ adminSync?: AdminSyncStatus; error?: string }>(response);
+    const syncResult: AdminSyncStatus = data?.adminSync || {
+      attempted: true,
+      synced: false,
+      statusCode: response.status,
+      error:
+        data?.error ||
+        `ไม่สามารถส่งข้อมูลเข้าเว็บแอดมินได้ (เซิร์ฟเวอร์ตอบกลับสถานะ ${response.status})`,
+    };
+    setOrders((prev) =>
+      prev.map((item) =>
+        item.orderId === order.orderId ? { ...item, adminSync: syncResult } : item
+      )
+    );
+    return syncResult;
   };
 
   const handleCancelOrder = async (orderId: string, reason: string) => {
@@ -491,6 +523,7 @@ export default function App() {
             onClearCart={handleClearCart}
             onNavigate={setActivePage}
             onSubmitOrder={handleSubmitOrder}
+            onRetryAdminSync={handleRetryAdminSync}
             onCancelOrder={handleCancelOrder}
             onViewTracking={handleViewTracking}
           />

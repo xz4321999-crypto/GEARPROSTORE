@@ -90,6 +90,14 @@ export interface OrderTimelineEntry {
   detail: string;
 }
 
+export interface AdminSyncStatus {
+  attempted: boolean;
+  synced: boolean;
+  statusCode?: number;
+  error?: string;
+  syncedAt?: string;
+}
+
 export interface OrderReceipt {
   orderId: string;
   createdAt: string;
@@ -112,6 +120,7 @@ export interface OrderReceipt {
   statusHistory: OrderTimelineEntry[];
   cancelledAt?: string;
   cancelReason?: string;
+  adminSync?: AdminSyncStatus;
 }
 
 export interface CreateOrderPayload {

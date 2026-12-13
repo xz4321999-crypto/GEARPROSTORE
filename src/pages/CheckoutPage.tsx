@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Copy,
@@ -13,6 +14,7 @@ import {
   Phone,
   Plus,
   QrCode,
+  RefreshCw,
   RotateCcw,
   ShoppingBag,
   Trash2,
@@ -20,7 +22,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { PRODUCTS, STORE_ASSETS, STORE_CONTACT } from '../data/catalog';
-import { CartItem, CreateOrderPayload, OrderReceipt, PageId, Product } from '../types';
+import {
+  AdminSyncStatus,
+  CartItem,
+  CreateOrderPayload,
+  OrderReceipt,
+  PageId,
+  Product,
+} from '../types';
 import {
   calculateCartSummary,
   formatThb,
@@ -37,6 +46,7 @@ interface CheckoutPageProps {
   onClearCart: () => void;
   onNavigate: (page: PageId) => void;
   onSubmitOrder: (payload: CreateOrderPayload) => Promise<OrderReceipt>;
+  onRetryAdminSync?: (order: OrderReceipt) => Promise<AdminSyncStatus>;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
   onViewTracking: (orderId: string) => void;
 }
@@ -130,6 +140,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   onClearCart,
   onNavigate,
   onSubmitOrder,
+  onRetryAdminSync,
   onCancelOrder,
   onViewTracking,
 }) => {
@@ -143,6 +154,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [transferConfirmed, setTransferConfirmed] = useState(false);
   const [transferConfirmedAt, setTransferConfirmedAt] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [retryingAdminSync, setRetryingAdminSync] = useState(false);
   const [formError, setFormError] = useState('');
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -333,6 +345,68 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 <p className="mt-1 text-xs text-[#CBD5E1]">
                   เหตุผลในการยกเลิก: <span className="text-white">{receipt.cancelReason}</span>
                 </p>
+              )}
+            </div>
+          )}
+
+          {!isCancelled && receipt.adminSync && (
+            <div
+              role="status"
+              className={`mt-5 rounded-lg border p-4 text-xs ${
+                receipt.adminSync.synced
+                  ? 'border-[#10B981]/50 bg-[#064E3B]/35 text-[#A7F3D0]'
+                  : 'border-[#F59E0B]/70 bg-[#451A03]/45 text-[#FDE68A]'
+              }`}
+            >
+              {receipt.adminSync.synced ? (
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
+                  <span>
+                    ส่งข้อมูลคำสั่งซื้อและที่อยู่จัดส่งเข้าเว็บแอดมิน (
+                    <strong className="text-white">admingpt-swart.vercel.app</strong>) เรียบร้อยแล้ว
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FBBF24]" />
+                    <div>
+                      <p className="font-bold text-white">
+                        ส่งข้อมูลเข้าเว็บแอดมิน (admingpt-swart.vercel.app) ยังไม่สำเร็จ
+                        {receipt.adminSync.statusCode ? ` (HTTP ${receipt.adminSync.statusCode})` : ''}
+                      </p>
+                      <p className="mt-1 text-[#FDE68A]">
+                        {receipt.adminSync.error ||
+                          'กรุณาตรวจสอบการตั้งค่า ADMIN_CONNECTION_KEY ใน Environment Variables ของเว็บนี้ให้ตรงกับเว็บแอดมิน'}
+                      </p>
+                    </div>
+                  </div>
+                  {onRetryAdminSync && (
+                    <button
+                      type="button"
+                      disabled={retryingAdminSync}
+                      onClick={async () => {
+                        setRetryingAdminSync(true);
+                        try {
+                          const updatedSync = await onRetryAdminSync(receipt);
+                          setReceipt((prev) =>
+                            prev ? { ...prev, adminSync: updatedSync } : prev
+                          );
+                        } finally {
+                          setRetryingAdminSync(false);
+                        }
+                      }}
+                      className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#FBBF24] bg-[#78350F]/70 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#92400E] disabled:cursor-wait disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${retryingAdminSync ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {retryingAdminSync ? 'กำลังส่ง...' : 'ลองส่งเข้าเว็บแอดมินอีกครั้ง'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
