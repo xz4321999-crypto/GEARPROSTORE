@@ -43,6 +43,43 @@ import {
 import { SevenGroupId } from './utils/productTypes';
 
 const CART_STORAGE_KEY = 'gear_pro_store_cart_v1';
+const EPHEMERAL_ORDERS_STORAGE_KEY = 'gear_pro_ephemeral_history_v2';
+
+interface ScopedEphemeralCache {
+  clientIpMasked: string;
+  orders: OrderReceipt[];
+}
+
+function readEphemeralOrderCache(expectedIpMasked: string): OrderReceipt[] {
+  try {
+    const raw = localStorage.getItem(EPHEMERAL_ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ScopedEphemeralCache | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.clientIpMasked !== expectedIpMasked ||
+      !Array.isArray(parsed.orders)
+    ) {
+      return [];
+    }
+    return parsed.orders;
+  } catch {
+    return [];
+  }
+}
+
+function writeEphemeralOrderCache(clientIpMasked: string, orders: OrderReceipt[]): void {
+  try {
+    const payload: ScopedEphemeralCache = {
+      clientIpMasked,
+      orders: orders.slice(0, 50),
+    };
+    localStorage.setItem(EPHEMERAL_ORDERS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>(PageId.Home);
@@ -64,6 +101,8 @@ export default function App() {
   const toastTimersRef = useRef<Record<string, number>>({});
   const musicPlayerRef = useRef<YouTubeMusicPlayerHandle>(null);
   const deviceTokenRef = useRef<string | null>(null);
+  const isEphemeralRef = useRef<boolean>(false);
+  const ipMaskedRef = useRef<string | null>(null);
 
   const buildApiHeaders = useCallback((includeJson = false): Record<string, string> => {
     const headers: Record<string, string> = {
@@ -107,15 +146,29 @@ export default function App() {
       if (typeof data.deviceToken === 'string') {
         deviceTokenRef.current = data.deviceToken;
       }
-      if (typeof data.clientIpMasked === 'string') {
-        setClientIpMasked(data.clientIpMasked);
+      const resolvedIp = typeof data.clientIpMasked === 'string' ? data.clientIpMasked : null;
+      if (resolvedIp) {
+        ipMaskedRef.current = resolvedIp;
+        setClientIpMasked(resolvedIp);
       }
+      isEphemeralRef.current = Boolean(data.ephemeral);
+
       if (Array.isArray(data.orders)) {
         const incoming = data.orders;
-        if (data.ephemeral) {
+        if (data.ephemeral && resolvedIp) {
+          const cached = readEphemeralOrderCache(resolvedIp);
           setOrders((prev) => {
-            const serverIds = new Set(incoming.map((order) => order.orderId));
-            return [...incoming, ...prev.filter((order) => !serverIds.has(order.orderId))];
+            const byId = new Map<string, OrderReceipt>();
+            for (const o of incoming) byId.set(o.orderId, o);
+            for (const o of prev) {
+              if (!byId.has(o.orderId)) byId.set(o.orderId, o);
+            }
+            for (const o of cached) {
+              if (!byId.has(o.orderId)) byId.set(o.orderId, o);
+            }
+            const merged = Array.from(byId.values());
+            writeEphemeralOrderCache(resolvedIp, merged);
+            return merged;
           });
         } else {
           setOrders(incoming);
@@ -337,6 +390,7 @@ export default function App() {
       deviceToken?: string;
       clientIpMasked?: string;
       adminSync?: AdminSyncStatus;
+      ephemeral?: boolean;
       error?: string;
     }>(response);
 
@@ -350,15 +404,27 @@ export default function App() {
     if (typeof data.deviceToken === 'string') {
       deviceTokenRef.current = data.deviceToken;
     }
-    if (typeof data.clientIpMasked === 'string') {
-      setClientIpMasked(data.clientIpMasked);
+    const resolvedIp =
+      typeof data.clientIpMasked === 'string' ? data.clientIpMasked : ipMaskedRef.current;
+    if (resolvedIp) {
+      ipMaskedRef.current = resolvedIp;
+      setClientIpMasked(resolvedIp);
+    }
+    if (typeof data.ephemeral === 'boolean') {
+      isEphemeralRef.current = data.ephemeral;
     }
 
     const createdOrder: OrderReceipt = {
       ...data.order,
       ...(data.adminSync ? { adminSync: data.adminSync } : {}),
     };
-    setOrders((prev) => [createdOrder, ...prev]);
+    setOrders((prev) => {
+      const next = [createdOrder, ...prev.filter((o) => o.orderId !== createdOrder.orderId)];
+      if (isEphemeralRef.current && resolvedIp) {
+        writeEphemeralOrderCache(resolvedIp, next);
+      }
+      return next;
+    });
     setHighlightedOrderId(createdOrder.orderId);
     return createdOrder;
   };
@@ -382,20 +448,25 @@ export default function App() {
         data?.error ||
         `ไม่สามารถส่งข้อมูลเข้าเว็บแอดมินได้ (เซิร์ฟเวอร์ตอบกลับสถานะ ${response.status})`,
     };
-    setOrders((prev) =>
-      prev.map((item) =>
+    setOrders((prev) => {
+      const next = prev.map((item) =>
         item.orderId === order.orderId ? { ...item, adminSync: syncResult } : item
-      )
-    );
+      );
+      if (isEphemeralRef.current && ipMaskedRef.current) {
+        writeEphemeralOrderCache(ipMaskedRef.current, next);
+      }
+      return next;
+    });
     return syncResult;
   };
 
   const handleCancelOrder = async (orderId: string, reason: string) => {
+    const currentOrder = orders.find((o) => o.orderId === orderId);
     const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
       method: 'PATCH',
       credentials: 'include',
       headers: buildApiHeaders(true),
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, ...(currentOrder ? { order: currentOrder } : {}) }),
     });
     const data = await safeReadJson<{ order?: OrderReceipt; error?: string }>(response);
     if (!response.ok || !data?.order) {
@@ -405,16 +476,22 @@ export default function App() {
       );
     }
     const updated = data.order;
-    setOrders((prev) =>
-      prev.map((order) => (order.orderId === orderId ? updated : order))
-    );
+    setOrders((prev) => {
+      const next = prev.map((order) => (order.orderId === orderId ? updated : order));
+      if (isEphemeralRef.current && ipMaskedRef.current) {
+        writeEphemeralOrderCache(ipMaskedRef.current, next);
+      }
+      return next;
+    });
   };
 
   const handleAdvanceShippingStage = async (orderId: string) => {
+    const currentOrder = orders.find((o) => o.orderId === orderId);
     const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/advance`, {
       method: 'PATCH',
       credentials: 'include',
       headers: buildApiHeaders(true),
+      body: JSON.stringify(currentOrder ? { order: currentOrder } : {}),
     });
     const data = await safeReadJson<{ order?: OrderReceipt; error?: string }>(response);
     if (!response.ok || !data?.order) {
@@ -424,9 +501,13 @@ export default function App() {
       );
     }
     const updated = data.order;
-    setOrders((prev) =>
-      prev.map((order) => (order.orderId === orderId ? updated : order))
-    );
+    setOrders((prev) => {
+      const next = prev.map((order) => (order.orderId === orderId ? updated : order));
+      if (isEphemeralRef.current && ipMaskedRef.current) {
+        writeEphemeralOrderCache(ipMaskedRef.current, next);
+      }
+      return next;
+    });
   };
 
   const handleViewTracking = (orderId: string) => {
@@ -537,6 +618,10 @@ export default function App() {
             highlightedOrderId={highlightedOrderId}
             onAdvanceShippingStage={handleAdvanceShippingStage}
             onCancelOrder={handleCancelOrder}
+            onRetryAdminSync={handleRetryAdminSync}
+            onReorderItems={(items) => {
+              handleAddItemsToCart(items);
+            }}
             onNavigate={(page) => {
               setActivePage(page);
               window.scrollTo({ top: 0, behavior: 'smooth' });

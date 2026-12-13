@@ -44,7 +44,7 @@ async function startServer() {
   });
 
   app.patch('/api/orders/:orderId/advance', (req, res) => {
-    handleAdvanceOrder(
+    void handleAdvanceOrder(
       req as unknown as ApiRequestLike,
       res,
       String(req.params.orderId || '')

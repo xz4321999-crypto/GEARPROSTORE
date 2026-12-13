@@ -351,19 +351,26 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   return false;
 }
 
-function resolveSafeAdminOrderEndpoint(): URL | null {
+const ALLOWED_ADMIN_HOST = 'admingpt-swart.vercel.app';
+
+function resolveSafeAdminOrderEndpoint(): URL {
   const raw = process.env.ADMIN_ORDER_API_URL?.trim() || DEFAULT_ADMIN_ORDER_API_URL;
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol !== 'https:') return null;
-    if (isPrivateOrLocalHostname(parsed.hostname)) return null;
-    if (!parsed.pathname || parsed.pathname === '/') {
-      parsed.pathname = '/api/orders';
+    if (
+      parsed.protocol === 'https:' &&
+      !isPrivateOrLocalHostname(parsed.hostname) &&
+      parsed.hostname.toLowerCase() === ALLOWED_ADMIN_HOST
+    ) {
+      if (!parsed.pathname || parsed.pathname === '/') {
+        parsed.pathname = '/api/orders';
+      }
+      return parsed;
     }
-    return parsed;
   } catch {
-    return null;
+    // fallback to canonical target URL
   }
+  return new URL(DEFAULT_ADMIN_ORDER_API_URL);
 }
 
 function readEnvSecret(...names: string[]): string | undefined {
@@ -425,6 +432,28 @@ function getSourceHostLabel(): string {
   return 'gg-six-sepia.vercel.app';
 }
 
+function getExpectedDispatchText(record: StoredOrderRecord): string {
+  if (record.shippingStage === 'cancelled' || record.status === 'cancelled') {
+    return 'ยกเลิกคำสั่งซื้อแล้ว (ไม่มีการจัดส่ง)';
+  }
+  if (record.deliveryMethod === 'pickup') {
+    if (record.shippingStage === 'delivered') {
+      return 'ลูกค้ารับสินค้าที่วิทยาลัยอาชีวศึกษาเอเซียเรียบร้อยแล้ว';
+    }
+    if (record.shippingStage === 'shipped') {
+      return 'สินค้าพร้อมให้รับหน้าร้านแล้ว ที่อาคารบริการนักศึกษา วิทยาลัยอาชีวศึกษาเอเซีย';
+    }
+    return 'รอจัดเตรียมรับที่หน้าร้าน (แจ้งโอนก่อน 15:00 น. รับได้ภายในวันเดียวกัน)';
+  }
+  if (record.shippingStage === 'delivered') {
+    return 'จัดส่งพัสดุถึงปลายทางสำเร็จแล้ว';
+  }
+  if (record.shippingStage === 'shipped') {
+    return 'ส่งมอบให้ขนส่ง Flash / Kerry แล้ว (รอจัดส่งถึงปลายทาง 1–2 วันทำการ)';
+  }
+  return 'รอตัดรอบจัดส่งทุกวัน 15:00 น. (แจ้งโอนก่อน 15:00 น. ส่งภายในวันเดียว / หลัง 15:00 น. ส่งวันถัดไป)';
+}
+
 export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new Date()) {
   const orderDate = `${nowDate.toLocaleDateString('th-TH', {
     day: '2-digit',
@@ -440,8 +469,10 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     year: 'numeric',
   });
 
+  const expectedDispatchText = getExpectedDispatchText(record);
   const noteParts = [
     `รหัสติดตามพัสดุ: ${record.trackingNumber}`,
+    `กำหนดจัดส่ง: ${expectedDispatchText}`,
     `แจ้งโอนเมื่อ: ${record.paidAt}`,
   ];
   if (record.freeGiftName) {
@@ -463,8 +494,9 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     shippingAddress: record.address,
     shippingMethod:
       record.deliveryMethod === 'pickup'
-        ? 'รับสินค้าที่หน้าร้าน (วิทยาลัยอาชีวศึกษาเอเซีย)'
-        : 'จัดส่งพัสดุ (Flash / Kerry)',
+        ? 'รับสินค้าที่หน้าร้าน (วิทยาลัยอาชีวศึกษาเอเซีย · ตัดรอบ 15:00 น.)'
+        : 'จัดส่งพัสดุ (Flash / Kerry · ตัดรอบ 15:00 น.)',
+    expectedDispatchText,
     paymentMethod:
       record.paymentMethod === 'promptpay'
         ? 'PromptPay QR'
@@ -486,6 +518,7 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     notes: noteParts.join(' · '),
     trackingNumber: record.trackingNumber,
     shippingStage: record.shippingStage,
+    statusHistory: record.statusHistory,
     source: getSourceHostLabel(),
   };
 }
@@ -500,13 +533,6 @@ export interface AdminSyncResult {
 
 async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<AdminSyncResult> {
   const endpoint = resolveSafeAdminOrderEndpoint();
-  if (!endpoint) {
-    return {
-      attempted: false,
-      synced: false,
-      error: 'URL ปลายทางของเว็บแอดมินไม่ถูกต้อง (ต้องเป็น https://)',
-    };
-  }
 
   const { configured } = getAdminBridgeSecrets();
   if (!configured) {
@@ -554,9 +580,31 @@ async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<Admin
   }
 }
 
-async function forwardCancellationToAdminSite(orderId: string): Promise<void> {
+async function forwardStageUpdateToAdminSite(record: StoredOrderRecord): Promise<void> {
+  const { configured } = getAdminBridgeSecrets();
+  if (!configured) return;
   const endpoint = resolveSafeAdminOrderEndpoint();
-  if (!endpoint) return;
+  try {
+    const base = endpoint.toString().replace(/\/+$/, '');
+    await fetch(`${base}/${encodeURIComponent(record.orderId)}/status`, {
+      method: 'PATCH',
+      headers: buildAdminBridgeHeaders(),
+      body: JSON.stringify({
+        paymentStatus: record.paymentStatus,
+        shippingStage: record.shippingStage,
+        expectedDispatchText: getExpectedDispatchText(record),
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {
+    // Non-blocking sync
+  }
+}
+
+async function forwardCancellationToAdminSite(orderId: string): Promise<void> {
+  const { configured } = getAdminBridgeSecrets();
+  if (!configured) return;
+  const endpoint = resolveSafeAdminOrderEndpoint();
 
   try {
     const base = endpoint.toString().replace(/\/+$/, '');
@@ -797,11 +845,166 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
   });
 }
 
-export function handleAdvanceOrder(
+function reconstructEphemeralOrder(
+  fallbackOrder: Record<string, unknown> | null,
+  orderId: string,
+  clientIp: string,
+  deviceId: string
+): StoredOrderRecord | null {
+  if (!fallbackOrder || fallbackOrder.orderId !== orderId || !Array.isArray(fallbackOrder.items)) {
+    return null;
+  }
+
+  const sanitizedItems: OrderItemRecord[] = [];
+  for (const rawItem of fallbackOrder.items.slice(0, 50)) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const itemObj = rawItem as Record<string, unknown>;
+    const prodObj =
+      itemObj.product && typeof itemObj.product === 'object'
+        ? (itemObj.product as Record<string, unknown>)
+        : null;
+    const qty = Number(itemObj.quantity);
+    const price = prodObj ? Number(prodObj.price) : NaN;
+    if (
+      !prodObj ||
+      typeof prodObj.id !== 'string' ||
+      typeof prodObj.name !== 'string' ||
+      !Number.isInteger(qty) ||
+      qty < 1 ||
+      qty > 99 ||
+      !Number.isFinite(price) ||
+      price < 0
+    ) {
+      continue;
+    }
+    sanitizedItems.push({
+      product: {
+        id: prodObj.id.slice(0, 80),
+        name: prodObj.name.slice(0, 160),
+        brand: typeof prodObj.brand === 'string' ? prodObj.brand.slice(0, 80) : '',
+        category: typeof prodObj.category === 'string' ? prodObj.category.slice(0, 40) : 'mice-pads',
+        categoryLabelTh:
+          typeof prodObj.categoryLabelTh === 'string' ? prodObj.categoryLabelTh.slice(0, 80) : '',
+        categoryLabelEn:
+          typeof prodObj.categoryLabelEn === 'string' ? prodObj.categoryLabelEn.slice(0, 80) : '',
+        price,
+        connectivity:
+          typeof prodObj.connectivity === 'string' ? prodObj.connectivity.slice(0, 80) : '',
+        specs: Array.isArray(prodObj.specs)
+          ? prodObj.specs.filter((s): s is string => typeof s === 'string').slice(0, 10)
+          : [],
+        descriptionTh:
+          typeof prodObj.descriptionTh === 'string' ? prodObj.descriptionTh.slice(0, 300) : '',
+        warranty: typeof prodObj.warranty === 'string' ? prodObj.warranty.slice(0, 120) : '',
+        boxContents:
+          typeof prodObj.boxContents === 'string' ? prodObj.boxContents.slice(0, 200) : '',
+        image: typeof prodObj.image === 'string' ? prodObj.image.slice(0, 300) : '',
+        isWirelessHeadset: Boolean(prodObj.isWirelessHeadset),
+        isBestseller: Boolean(prodObj.isBestseller),
+      },
+      quantity: qty,
+    });
+  }
+
+  if (sanitizedItems.length === 0) return null;
+
+  const deliveryMethod = fallbackOrder.deliveryMethod === 'pickup' ? 'pickup' : 'shipping';
+  const paymentMethod =
+    fallbackOrder.paymentMethod === 'bank-transfer' ? 'bank-transfer' : 'promptpay';
+  const subtotal = sanitizedItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const mouseItem = sanitizedItems.find((i) => i.product.id === 'logitech-g-pro-x-superlight-2');
+  const keyboardItem = sanitizedItems.find((i) => i.product.id === 'keychron-k2-max');
+  const bundleCount =
+    mouseItem && keyboardItem ? Math.min(mouseItem.quantity, keyboardItem.quantity) : 0;
+  const bundleUnitPrice =
+    (mouseItem?.product.price ?? 0) + (keyboardItem?.product.price ?? 0);
+  const bundleDiscount = Math.min(subtotal, Math.round(bundleCount * bundleUnitPrice * 0.15));
+  const afterDiscount = Math.max(0, subtotal - bundleDiscount);
+  const shippingFee = deliveryMethod === 'pickup' || afterDiscount >= 2500 ? 0 : 50;
+  const total = afterDiscount + shippingFee;
+  const orderNum = orderId.replace('GP-', '');
+  const shippingStage: ShippingStage =
+    fallbackOrder.shippingStage === 'shipped' ||
+    fallbackOrder.shippingStage === 'delivered' ||
+    fallbackOrder.shippingStage === 'cancelled'
+      ? fallbackOrder.shippingStage
+      : 'preparing';
+  const isCancelled = fallbackOrder.status === 'cancelled' || shippingStage === 'cancelled';
+
+  const statusHistory: OrderTimelineEntry[] = Array.isArray(fallbackOrder.statusHistory)
+    ? fallbackOrder.statusHistory
+        .filter(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry && typeof entry === 'object')
+        )
+        .slice(-10)
+        .map((entry) => ({
+          label: typeof entry.label === 'string' ? entry.label.slice(0, 80) : '',
+          time: typeof entry.time === 'string' ? entry.time.slice(0, 60) : '',
+          detail: typeof entry.detail === 'string' ? entry.detail.slice(0, 240) : '',
+        }))
+    : [];
+
+  return {
+    orderId,
+    createdAt:
+      typeof fallbackOrder.createdAt === 'string'
+        ? fallbackOrder.createdAt.slice(0, 60)
+        : new Date().toLocaleString('th-TH'),
+    customerName:
+      typeof fallbackOrder.customerName === 'string'
+        ? fallbackOrder.customerName.trim().slice(0, 120)
+        : 'ลูกค้า',
+    customerPhone:
+      typeof fallbackOrder.customerPhone === 'string'
+        ? fallbackOrder.customerPhone.trim().slice(0, 40)
+        : '-',
+    deliveryMethod,
+    address:
+      deliveryMethod === 'pickup'
+        ? 'วิทยาลัยอาชีวศึกษาเอเซีย (ร้านอยู่ภายในโรงเรียน)'
+        : typeof fallbackOrder.address === 'string'
+          ? fallbackOrder.address.trim().slice(0, 400)
+          : '-',
+    paymentMethod,
+    items: sanitizedItems,
+    subtotal,
+    bundleDiscount,
+    shippingFee,
+    total,
+    freeGiftName: sanitizedItems.some((i) => i.product.isWirelessHeadset)
+      ? 'SteelSeries QcK Gaming Mousepad (แถมฟรีจากโปรหูฟังไร้สาย)'
+      : null,
+    status: isCancelled ? 'cancelled' : 'confirmed',
+    paymentStatus: isCancelled ? 'cancelled' : 'paid',
+    paidAt:
+      typeof fallbackOrder.paidAt === 'string'
+        ? fallbackOrder.paidAt.slice(0, 60)
+        : new Date().toLocaleString('th-TH'),
+    shippingStage,
+    trackingNumber:
+      typeof fallbackOrder.trackingNumber === 'string' && fallbackOrder.trackingNumber.trim()
+        ? fallbackOrder.trackingNumber.trim().slice(0, 40)
+        : deliveryMethod === 'pickup'
+          ? `PICKUP-${orderNum}`
+          : `GP-TH${orderNum}`,
+    statusHistory,
+    ...(typeof fallbackOrder.cancelledAt === 'string'
+      ? { cancelledAt: fallbackOrder.cancelledAt.slice(0, 60) }
+      : {}),
+    ...(typeof fallbackOrder.cancelReason === 'string'
+      ? { cancelReason: fallbackOrder.cancelReason.slice(0, 240) }
+      : {}),
+    ownerIp: clientIp,
+    ownerDeviceId: deviceId,
+  };
+}
+
+export async function handleAdvanceOrder(
   req: ApiRequestLike,
   res: ServerResponse,
   rawOrderId: string
-): void {
+): Promise<void> {
   if (!isAllowedMutationOrigin(req)) {
     sendJson(res, 403, { error: 'ไม่อนุญาตให้ส่งคำขอข้ามโดเมนโดยไม่ได้รับอนุญาต' });
     return;
@@ -816,12 +1019,25 @@ export function handleAdvanceOrder(
   }
 
   const allOrders = readOrdersFromDisk();
-  const index = allOrders.findIndex(
+  let index = allOrders.findIndex(
     (order) =>
       order.orderId === orderId &&
       order.ownerIp === clientIp &&
       order.ownerDeviceId === deviceId
   );
+
+  if (index === -1 && IS_EPHEMERAL_STORAGE) {
+    const body = await readJsonBody(req);
+    const fallbackOrder =
+      body && body.order && typeof body.order === 'object'
+        ? (body.order as Record<string, unknown>)
+        : null;
+    const restored = reconstructEphemeralOrder(fallbackOrder, orderId, clientIp, deviceId);
+    if (restored) {
+      allOrders.unshift(restored);
+      index = 0;
+    }
+  }
 
   if (index === -1) {
     sendJson(res, 404, { error: 'ไม่พบคำสั่งซื้อสำหรับเครื่องและ IP นี้' });
@@ -863,6 +1079,8 @@ export function handleAdvanceOrder(
   allOrders[index] = order;
   writeOrdersToDisk(allOrders);
 
+  await forwardStageUpdateToAdminSite(order);
+
   sendJson(res, 200, { order: toPublicOrder(order) });
 }
 
@@ -892,12 +1110,24 @@ export async function handleCancelOrder(
   const reason = rawReason || 'ยกเลิกโดยลูกค้า';
 
   const allOrders = readOrdersFromDisk();
-  const index = allOrders.findIndex(
+  let index = allOrders.findIndex(
     (order) =>
       order.orderId === orderId &&
       order.ownerIp === clientIp &&
       order.ownerDeviceId === deviceId
   );
+
+  if (index === -1 && IS_EPHEMERAL_STORAGE) {
+    const fallbackOrder =
+      body && body.order && typeof body.order === 'object'
+        ? (body.order as Record<string, unknown>)
+        : null;
+    const restored = reconstructEphemeralOrder(fallbackOrder, orderId, clientIp, deviceId);
+    if (restored) {
+      allOrders.unshift(restored);
+      index = 0;
+    }
+  }
 
   if (index === -1) {
     sendJson(res, 404, { error: 'ไม่พบคำสั่งซื้อสำหรับเครื่องและ IP นี้' });
@@ -972,115 +1202,7 @@ export async function handleSyncOrderToAdmin(
       body && body.order && typeof body.order === 'object'
         ? (body.order as Record<string, unknown>)
         : null;
-    if (fallbackOrder && fallbackOrder.orderId === orderId && Array.isArray(fallbackOrder.items)) {
-      const sanitizedItems: OrderItemRecord[] = [];
-      for (const rawItem of fallbackOrder.items.slice(0, 50)) {
-        if (!rawItem || typeof rawItem !== 'object') continue;
-        const itemObj = rawItem as Record<string, unknown>;
-        const prodObj =
-          itemObj.product && typeof itemObj.product === 'object'
-            ? (itemObj.product as Record<string, unknown>)
-            : null;
-        const qty = Number(itemObj.quantity);
-        const price = prodObj ? Number(prodObj.price) : NaN;
-        if (
-          !prodObj ||
-          typeof prodObj.id !== 'string' ||
-          typeof prodObj.name !== 'string' ||
-          !Number.isInteger(qty) ||
-          qty < 1 ||
-          qty > 99 ||
-          !Number.isFinite(price) ||
-          price < 0
-        ) {
-          continue;
-        }
-        sanitizedItems.push({
-          product: {
-            id: prodObj.id.slice(0, 80),
-            name: prodObj.name.slice(0, 160),
-            brand: typeof prodObj.brand === 'string' ? prodObj.brand.slice(0, 80) : '',
-            category: typeof prodObj.category === 'string' ? prodObj.category.slice(0, 40) : 'mice-pads',
-            categoryLabelTh:
-              typeof prodObj.categoryLabelTh === 'string' ? prodObj.categoryLabelTh.slice(0, 80) : '',
-            categoryLabelEn:
-              typeof prodObj.categoryLabelEn === 'string' ? prodObj.categoryLabelEn.slice(0, 80) : '',
-            price,
-            connectivity:
-              typeof prodObj.connectivity === 'string' ? prodObj.connectivity.slice(0, 80) : '',
-            specs: [],
-            descriptionTh: '',
-            warranty: '',
-            boxContents: '',
-            image: '',
-            isWirelessHeadset: Boolean(prodObj.isWirelessHeadset),
-            isBestseller: Boolean(prodObj.isBestseller),
-          },
-          quantity: qty,
-        });
-      }
-      if (sanitizedItems.length > 0) {
-        const deliveryMethod =
-          fallbackOrder.deliveryMethod === 'pickup' ? 'pickup' : 'shipping';
-        const paymentMethod =
-          fallbackOrder.paymentMethod === 'bank-transfer' ? 'bank-transfer' : 'promptpay';
-        const subtotal = sanitizedItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-        const mouseItem = sanitizedItems.find((i) => i.product.id === 'logitech-g-pro-x-superlight-2');
-        const keyboardItem = sanitizedItems.find((i) => i.product.id === 'keychron-k2-max');
-        const bundleCount =
-          mouseItem && keyboardItem ? Math.min(mouseItem.quantity, keyboardItem.quantity) : 0;
-        const bundleUnitPrice =
-          (mouseItem?.product.price ?? 0) + (keyboardItem?.product.price ?? 0);
-        const bundleDiscount = Math.min(subtotal, Math.round(bundleCount * bundleUnitPrice * 0.15));
-        const afterDiscount = Math.max(0, subtotal - bundleDiscount);
-        const shippingFee = deliveryMethod === 'pickup' || afterDiscount >= 2500 ? 0 : 50;
-        const total = afterDiscount + shippingFee;
-        const orderNum = orderId.replace('GP-', '');
-        targetOrder = {
-          orderId,
-          createdAt:
-            typeof fallbackOrder.createdAt === 'string'
-              ? fallbackOrder.createdAt.slice(0, 60)
-              : new Date().toLocaleString('th-TH'),
-          customerName:
-            typeof fallbackOrder.customerName === 'string'
-              ? fallbackOrder.customerName.trim().slice(0, 120)
-              : 'ลูกค้า',
-          customerPhone:
-            typeof fallbackOrder.customerPhone === 'string'
-              ? fallbackOrder.customerPhone.trim().slice(0, 40)
-              : '-',
-          deliveryMethod,
-          address:
-            deliveryMethod === 'pickup'
-              ? 'วิทยาลัยอาชีวศึกษาเอเซีย (ร้านอยู่ภายในโรงเรียน)'
-              : typeof fallbackOrder.address === 'string'
-                ? fallbackOrder.address.trim().slice(0, 400)
-                : '-',
-          paymentMethod,
-          items: sanitizedItems,
-          subtotal,
-          bundleDiscount,
-          shippingFee,
-          total,
-          freeGiftName: sanitizedItems.some((i) => i.product.isWirelessHeadset)
-            ? 'SteelSeries QcK Gaming Mousepad (แถมฟรีจากโปรหูฟังไร้สาย)'
-            : null,
-          status: 'confirmed',
-          paymentStatus: 'paid',
-          paidAt:
-            typeof fallbackOrder.paidAt === 'string'
-              ? fallbackOrder.paidAt.slice(0, 60)
-              : new Date().toLocaleString('th-TH'),
-          shippingStage: 'preparing',
-          trackingNumber:
-            deliveryMethod === 'pickup' ? `PICKUP-${orderNum}` : `GP-TH${orderNum}`,
-          statusHistory: [],
-          ownerIp: clientIp,
-          ownerDeviceId: deviceId,
-        };
-      }
-    }
+    targetOrder = reconstructEphemeralOrder(fallbackOrder, orderId, clientIp, deviceId) || undefined;
   }
 
   if (!targetOrder) {

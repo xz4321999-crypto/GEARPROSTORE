@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   Copy,
+  History,
   MapPin,
   Package,
   PackageCheck,
+  RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -15,7 +19,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { STORE_ASSETS, STORE_CONTACT } from '../data/catalog';
-import { OrderReceipt, PageId, ShippingStage } from '../types';
+import { AdminSyncStatus, CartItem, OrderReceipt, PageId, Product, ShippingStage } from '../types';
 import { formatThb } from '../utils/promotions';
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
@@ -27,6 +31,8 @@ interface TrackingPageProps {
   highlightedOrderId: string | null;
   onAdvanceShippingStage: (orderId: string) => Promise<void> | void;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
+  onRetryAdminSync?: (order: OrderReceipt) => Promise<AdminSyncStatus>;
+  onReorderItems?: (items: CartItem[]) => void;
   onNavigate: (page: PageId) => void;
 }
 
@@ -52,6 +58,28 @@ const getStageBadgeText = (order: OrderReceipt): string => {
   return 'จ่ายเงินแล้ว · กำลังตรวจสอบและแพ็กพัสดุ';
 };
 
+const getExpectedDispatchSchedule = (order: OrderReceipt): string => {
+  if (order.shippingStage === 'cancelled' || order.status === 'cancelled') {
+    return 'คำสั่งซื้อถูกยกเลิกแล้ว ไม่มีการจัดส่ง';
+  }
+  if (order.deliveryMethod === 'pickup') {
+    if (order.shippingStage === 'delivered') {
+      return 'ลูกค้ารับสินค้าที่วิทยาลัยอาชีวศึกษาเอเซียเรียบร้อยแล้ว';
+    }
+    if (order.shippingStage === 'shipped') {
+      return 'สินค้าพร้อมให้รับหน้าร้านแล้วที่อาคารบริการนักศึกษา วิทยาลัยอาชีวศึกษาเอเซีย';
+    }
+    return 'รอจัดเตรียมสินค้าเพื่อรับที่หน้าร้าน (ตัดรอบ 15:00 น. รับได้ภายในวันเดียวกัน)';
+  }
+  if (order.shippingStage === 'delivered') {
+    return 'จัดส่งพัสดุถึงปลายทางสำเร็จแล้ว';
+  }
+  if (order.shippingStage === 'shipped') {
+    return 'ส่งมอบให้ขนส่ง Flash / Kerry แล้ว (รอรับพัสดุภายใน 1–2 วันทำการ)';
+  }
+  return 'รอตัดรอบจัดส่งทุกวันเวลา 15:00 น. (แจ้งโอนก่อน 15:00 น. ส่งออกภายในวันเดียว · หลัง 15:00 น. ส่งวันถัดไป)';
+};
+
 export const TrackingPage: React.FC<TrackingPageProps> = ({
   orders,
   isLoading = false,
@@ -59,12 +87,16 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   highlightedOrderId,
   onAdvanceShippingStage,
   onCancelOrder,
+  onRetryAdminSync,
+  onReorderItems,
   onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [cancelTargetOrder, setCancelTargetOrder] = useState<OrderReceipt | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
+  const [retryResults, setRetryResults] = useState<Record<string, AdminSyncStatus>>({});
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -74,15 +106,80 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
         o.orderId.toLowerCase().includes(q) ||
         o.trackingNumber.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
-        o.customerPhone.toLowerCase().includes(q)
+        o.customerPhone.toLowerCase().includes(q) ||
+        o.items.some(
+          (item) =>
+            item.product.name.toLowerCase().includes(q) ||
+            item.product.brand.toLowerCase().includes(q) ||
+            item.product.categoryLabelTh.toLowerCase().includes(q)
+        )
     );
   }, [orders, searchQuery]);
+
+  const purchasedItemsHistory = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        product: Product;
+        totalQuantity: number;
+        activeQuantity: number;
+        totalSpent: number;
+        orderRefs: { orderId: string; createdAt: string; quantity: number; isCancelled: boolean }[];
+      }
+    >();
+
+    for (const order of orders) {
+      const isCancelled = order.shippingStage === 'cancelled' || order.status === 'cancelled';
+      for (const item of order.items) {
+        const existing = map.get(item.product.id);
+        const lineTotal = item.product.price * item.quantity;
+        if (existing) {
+          existing.totalQuantity += item.quantity;
+          if (!isCancelled) {
+            existing.activeQuantity += item.quantity;
+            existing.totalSpent += lineTotal;
+          }
+          existing.orderRefs.push({
+            orderId: order.orderId,
+            createdAt: order.createdAt,
+            quantity: item.quantity,
+            isCancelled,
+          });
+        } else {
+          map.set(item.product.id, {
+            product: item.product,
+            totalQuantity: item.quantity,
+            activeQuantity: isCancelled ? 0 : item.quantity,
+            totalSpent: isCancelled ? 0 : lineTotal,
+            orderRefs: [
+              {
+                orderId: order.orderId,
+                createdAt: order.createdAt,
+                quantity: item.quantity,
+                isCancelled,
+              },
+            ],
+          });
+        }
+      }
+    }
+
+    return Array.from(map.values());
+  }, [orders]);
 
   const paidCount = orders.filter((o) => o.paymentStatus === 'paid').length;
   const inTransitCount = orders.filter(
     (o) => o.shippingStage === 'preparing' || o.shippingStage === 'shipped'
   ).length;
   const completedCount = orders.filter((o) => o.shippingStage === 'delivered').length;
+  const activeOrders = orders.filter(
+    (o) => o.shippingStage !== 'cancelled' && o.status !== 'cancelled'
+  );
+  const totalPurchasedUnits = activeOrders.reduce(
+    (sum, o) => sum + o.items.reduce((itemSum, item) => itemSum + item.quantity, 0),
+    0
+  );
+  const totalPurchasedSpend = activeOrders.reduce((sum, o) => sum + o.total, 0);
 
   const handleCopyTracking = (code: string) => {
     navigator.clipboard?.writeText(code);
@@ -165,7 +262,7 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ค้นหาด้วยเลขคำสั่งซื้อ (GP-...), รหัสพัสดุ, ชื่อ หรือเบอร์โทร"
+            placeholder="ค้นหาเลขคำสั่งซื้อ (GP-...), ชื่อสินค้า, รหัสพัสดุ หรือชื่อผู้รับ"
             className="h-11 w-full rounded-lg border border-[#D6B45A]/50 bg-[#152A42] pr-4 pl-10 text-sm text-white placeholder-[#94A3B8] focus:border-[#00E5FF] focus:outline-none"
           />
         </div>
@@ -239,6 +336,96 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
         </section>
       ) : (
         <div className="mt-8 space-y-6">
+          {/* Purchased Items History Summary */}
+          {purchasedItemsHistory.length > 0 && (
+            <section
+              aria-labelledby="purchase-history-heading"
+              className="rounded-xl border border-[#D6B45A]/70 bg-[#152A42] p-6"
+            >
+              <div className="flex flex-col justify-between gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#D6B45A]/50 bg-[#0B192C] text-[#D6B45A]">
+                    <History className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2
+                      id="purchase-history-heading"
+                      className="font-display text-base font-bold text-white sm:text-lg"
+                    >
+                      ประวัติสินค้าที่สั่งซื้อแล้ว
+                    </h2>
+                    <p className="text-xs text-[#CBD5E1]">
+                      สรุปอุปกรณ์ทั้งหมดที่เคยสั่งซื้อจากเครื่องและ IP นี้
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div className="rounded-lg border border-white/10 bg-[#0B192C] px-3 py-2">
+                    <span className="text-[#94A3B8]">จำนวนชิ้นที่สั่งซื้อ: </span>
+                    <strong className="font-mono-num text-white">{totalPurchasedUnits} ชิ้น</strong>
+                  </div>
+                  <div className="rounded-lg border border-[#D6B45A]/45 bg-[#0B192C] px-3 py-2">
+                    <span className="text-[#94A3B8]">ยอดสั่งซื้อสะสม: </span>
+                    <strong className="font-mono-num text-[#D6B45A]">
+                      ฿{formatThb(totalPurchasedSpend)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+                {purchasedItemsHistory.map((entry) => (
+                  <div
+                    key={entry.product.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B192C]/85 p-3.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-md border border-[#D6B45A]/40">
+                        <ProductVisual
+                          src={entry.product.image}
+                          alt={entry.product.name}
+                          category={entry.product.category}
+                          loading="eager"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {entry.product.name}
+                        </p>
+                        <p className="mt-0.5 font-mono-num text-xs text-[#CBD5E1]">
+                          สั่งซื้อรวม{' '}
+                          <strong className="text-[#00E5FF]">{entry.totalQuantity} ชิ้น</strong> ·{' '}
+                          ราคาชิ้นละ ฿{formatThb(entry.product.price)}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-[#94A3B8]">
+                          จากออเดอร์{' '}
+                          {entry.orderRefs
+                            .map((ref) =>
+                              `#${ref.orderId}${ref.isCancelled ? ' (ยกเลิก)' : ''}`
+                            )
+                            .join(', ')}
+                        </p>
+                      </div>
+                    </div>
+
+                    {onReorderItems && (
+                      <button
+                        type="button"
+                        onClick={() => onReorderItems([{ product: entry.product, quantity: 1 }])}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#00E5FF]/55 bg-[#152A42] px-3 py-1.5 text-xs font-semibold text-[#00E5FF] transition-colors hover:bg-[#00E5FF] hover:text-[#0B192C]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>ซื้อซ้ำ</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {filteredOrders.map((order) => {
             const isCancelled =
               order.shippingStage === 'cancelled' || order.status === 'cancelled';
@@ -400,6 +587,89 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                   </div>
                 )}
 
+                {/* Expected Dispatch Schedule + Admin Sync Indicator */}
+                {!isCancelled && (() => {
+                  const effectiveSync = retryResults[order.orderId] || order.adminSync;
+                  return (
+                    <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
+                      <div className="flex items-start gap-3 rounded-lg border border-[#00E5FF]/40 bg-[#0B192C] p-4 text-xs lg:col-span-7">
+                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#00E5FF]" />
+                        <div>
+                          <p className="font-bold text-[#00E5FF]">
+                            กำหนดการรอจัดส่ง (รอส่งเมื่อไหร่)
+                          </p>
+                          <p className="mt-1 leading-relaxed text-white">
+                            {getExpectedDispatchSchedule(order)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div
+                        className={`flex flex-col justify-between gap-2 rounded-lg border p-4 text-xs lg:col-span-5 ${
+                          effectiveSync?.synced
+                            ? 'border-[#10B981]/50 bg-[#064E3B]/35 text-[#A7F3D0]'
+                            : 'border-[#F59E0B]/60 bg-[#451A03]/40 text-[#FDE68A]'
+                        }`}
+                      >
+                        {effectiveSync?.synced ? (
+                          <div className="flex items-start gap-2">
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#34D399]" />
+                            <div>
+                              <p className="font-bold text-white">
+                                ส่งข้อมูลเข้าเว็บแอดมินแล้ว
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[#A7F3D0]">
+                                admingpt-swart.vercel.app
+                                {effectiveSync.syncedAt ? ` · ${effectiveSync.syncedAt}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FBBF24]" />
+                              <div>
+                                <p className="font-bold text-white">
+                                  {effectiveSync
+                                    ? 'ยังส่งเข้าเว็บแอดมินไม่สำเร็จ'
+                                    : 'รอซิงค์เข้าเว็บแอดมิน'}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-[#FDE68A]">
+                                  {effectiveSync?.error || 'กดปุ่มเพื่อส่งข้อมูลเข้า admingpt-swart.vercel.app'}
+                                </p>
+                              </div>
+                            </div>
+                            {onRetryAdminSync && (
+                              <button
+                                type="button"
+                                disabled={retryingOrderId === order.orderId}
+                                onClick={async () => {
+                                  setRetryingOrderId(order.orderId);
+                                  try {
+                                    const res = await onRetryAdminSync(order);
+                                    setRetryResults((prev) => ({
+                                      ...prev,
+                                      [order.orderId]: res,
+                                    }));
+                                  } finally {
+                                    setRetryingOrderId(null);
+                                  }
+                                }}
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#FBBF24] bg-[#78350F]/75 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#92400E] disabled:opacity-60"
+                              >
+                                <RefreshCw
+                                  className={`h-3 w-3 ${retryingOrderId === order.orderId ? 'animate-spin' : ''}`}
+                                />
+                                <span>ส่งข้อมูล</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Entered Customer Info + Ordered Items */}
                 <div className="mt-6 grid grid-cols-1 gap-6 border-t border-white/10 pt-6 lg:grid-cols-12">
                   {/* Customer & Delivery Data */}
@@ -444,7 +714,7 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                     <div className="rounded-lg border border-white/10 bg-[#0B192C] p-5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-xs font-bold tracking-wide text-[#D6B45A]">
-                          รายการสินค้า ({order.items.reduce((s, i) => s + i.quantity, 0)} ชิ้น)
+                          ประวัติรายการสินค้าที่สั่งซื้อ ({order.items.reduce((s, i) => s + i.quantity, 0)} ชิ้น)
                         </h3>
                         <span className="font-mono-num text-base font-bold text-[#D6B45A]">
                           ยอดสุทธิ ฿{formatThb(order.total)}
@@ -488,6 +758,21 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                           </li>
                         )}
                       </ul>
+
+                      <div className="mt-3 space-y-1 border-t border-white/10 pt-3 text-xs text-[#CBD5E1]">
+                        {order.bundleDiscount > 0 && (
+                          <div className="flex justify-between text-[#00E5FF]">
+                            <span>ส่วนลด Bundle 15%</span>
+                            <span className="font-mono-num">-฿{formatThb(order.bundleDiscount)}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between">
+                          <span>ค่าจัดส่ง</span>
+                          <span className="font-mono-num">
+                            {order.shippingFee === 0 ? 'ฟรี' : `฿${formatThb(order.shippingFee)}`}
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
                     {/* Timeline Log & Action Controls */}

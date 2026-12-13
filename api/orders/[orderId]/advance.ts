@@ -5,7 +5,7 @@ import {
   sendJson,
 } from '../../_lib/ordersCore.ts';
 
-export default function handler(req: ApiRequestLike, res: ServerResponse): void {
+export default async function handler(req: ApiRequestLike, res: ServerResponse): Promise<void> {
   if (req.method !== 'PATCH') {
     sendJson(res, 405, { error: 'Method Not Allowed' });
     return;
@@ -15,5 +15,5 @@ export default function handler(req: ApiRequestLike, res: ServerResponse): void 
     : req.query?.orderId;
   const urlMatch = req.url?.match(/\/api\/orders\/([^/?]+)\/advance/);
   const rawOrderId = queryId || (urlMatch ? decodeURIComponent(urlMatch[1]) : '');
-  handleAdvanceOrder(req, res, String(rawOrderId));
+  await handleAdvanceOrder(req, res, String(rawOrderId));
 }
