@@ -291,6 +291,9 @@ function resolveSafeAdminOrderEndpoint(): URL | null {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') return null;
     if (isPrivateOrLocalHostname(parsed.hostname)) return null;
+    if (!parsed.pathname || parsed.pathname === '/') {
+      parsed.pathname = '/api/orders';
+    }
     return parsed;
   } catch {
     return null;
@@ -389,6 +392,7 @@ async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<{
   attempted: boolean;
   synced: boolean;
   statusCode?: number;
+  error?: string;
 }> {
   const endpoint = resolveSafeAdminOrderEndpoint();
   if (!endpoint) {
@@ -403,10 +407,22 @@ async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<{
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5000),
     });
+    let error: string | undefined;
+    if (!response.ok) {
+      try {
+        const body = (await response.json()) as { error?: string };
+        if (typeof body?.error === 'string') {
+          error = body.error.slice(0, 180);
+        }
+      } catch {
+        // ignore non-JSON body
+      }
+    }
     return {
       attempted: true,
       synced: response.ok,
       statusCode: response.status,
+      ...(error ? { error } : {}),
     };
   } catch {
     return { attempted: true, synced: false };
