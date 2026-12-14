@@ -292,7 +292,7 @@ export async function readJsonBody(req: ApiRequestLike): Promise<Record<string, 
 
   const chunks: Buffer[] = [];
   let totalBytes = 0;
-  const maxBytes = 512 * 1024;
+  const maxBytes = 4 * 1024 * 1024;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     totalBytes += buf.length;
@@ -523,15 +523,55 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
   };
 }
 
+export interface ReceiptPdfAttachment {
+  fileName: string;
+  mimeType: 'application/pdf';
+  base64: string;
+}
+
 export interface AdminSyncResult {
   attempted: boolean;
   synced: boolean;
   statusCode?: number;
   error?: string;
   syncedAt?: string;
+  pdfAttached?: boolean;
+  pdfFileName?: string;
 }
 
-async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<AdminSyncResult> {
+function extractValidatedPdfAttachment(
+  body: Record<string, unknown> | null,
+  orderId: string
+): ReceiptPdfAttachment | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const rawPdf =
+    typeof body.receiptPdfBase64 === 'string'
+      ? body.receiptPdfBase64.trim()
+      : '';
+  if (!rawPdf) return undefined;
+
+  const cleanedBase64 = rawPdf.replace(/^data:application\/pdf;base64,/i, '').trim();
+  if (!cleanedBase64.startsWith('JVBERi0') || cleanedBase64.length > 3_500_000) {
+    return undefined;
+  }
+
+  const rawName =
+    typeof body.receiptPdfFileName === 'string' && body.receiptPdfFileName.trim()
+      ? body.receiptPdfFileName.trim().slice(0, 120)
+      : `GEARPRO-Receipt-RCP-${orderId}.pdf`;
+  const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  return {
+    fileName: safeName.endsWith('.pdf') ? safeName : `${safeName}.pdf`,
+    mimeType: 'application/pdf',
+    base64: cleanedBase64,
+  };
+}
+
+async function forwardOrderToAdminSite(
+  record: StoredOrderRecord,
+  pdfAttachment?: ReceiptPdfAttachment
+): Promise<AdminSyncResult> {
   const endpoint = resolveSafeAdminOrderEndpoint();
 
   const { configured } = getAdminBridgeSecrets();
@@ -546,13 +586,37 @@ async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<Admin
   }
 
   try {
-    const payload = mapOrderForAdminConsole(record);
-    const response = await fetch(endpoint.toString(), {
+    const basePayload = mapOrderForAdminConsole(record);
+    const fullPayload = pdfAttachment
+      ? {
+          ...basePayload,
+          receiptPdfFileName: pdfAttachment.fileName,
+          receiptPdfMimeType: pdfAttachment.mimeType,
+          receiptPdfBase64: pdfAttachment.base64,
+          receiptPdfDataUrl: `data:application/pdf;base64,${pdfAttachment.base64}`,
+        }
+      : basePayload;
+
+    let response = await fetch(endpoint.toString(), {
       method: 'POST',
       headers: buildAdminBridgeHeaders(),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(fullPayload),
+      signal: AbortSignal.timeout(8000),
     });
+
+    let pdfAccepted = Boolean(pdfAttachment && response.ok);
+
+    // If admin endpoint rejects large PDF payload, immediately retry with order data so the order never drops
+    if (pdfAttachment && (response.status === 413 || response.status === 400 || response.status === 422)) {
+      response = await fetch(endpoint.toString(), {
+        method: 'POST',
+        headers: buildAdminBridgeHeaders(),
+        body: JSON.stringify(basePayload),
+        signal: AbortSignal.timeout(5000),
+      });
+      pdfAccepted = false;
+    }
+
     let error: string | undefined;
     if (!response.ok) {
       try {
@@ -569,6 +633,9 @@ async function forwardOrderToAdminSite(record: StoredOrderRecord): Promise<Admin
       synced: response.ok,
       statusCode: response.status,
       ...(response.ok ? { syncedAt: new Date().toLocaleString('th-TH') } : {}),
+      ...(pdfAccepted && pdfAttachment
+        ? { pdfAttached: true, pdfFileName: pdfAttachment.fileName }
+        : {}),
       ...(error ? { error } : {}),
     };
   } catch {
@@ -1188,6 +1255,7 @@ export async function handleSyncOrderToAdmin(
     return;
   }
 
+  const body = await readJsonBody(req);
   const allOrders = readOrdersFromDisk();
   let targetOrder = allOrders.find(
     (order) =>
@@ -1197,7 +1265,6 @@ export async function handleSyncOrderToAdmin(
   );
 
   if (!targetOrder && IS_EPHEMERAL_STORAGE) {
-    const body = await readJsonBody(req);
     const fallbackOrder =
       body && body.order && typeof body.order === 'object'
         ? (body.order as Record<string, unknown>)
@@ -1210,7 +1277,8 @@ export async function handleSyncOrderToAdmin(
     return;
   }
 
-  const adminSync = await forwardOrderToAdminSite(targetOrder);
+  const pdfAttachment = extractValidatedPdfAttachment(body, orderId);
+  const adminSync = await forwardOrderToAdminSite(targetOrder, pdfAttachment);
   sendJson(res, adminSync.synced ? 200 : 502, { adminSync });
 }
 

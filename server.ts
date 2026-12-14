@@ -17,7 +17,7 @@ const PORT = Number(process.env.PORT || 3000);
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/bridge/status', (_req, res) => {
     handleGetBridgeStatus(res);

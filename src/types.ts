@@ -96,6 +96,8 @@ export interface AdminSyncStatus {
   statusCode?: number;
   error?: string;
   syncedAt?: string;
+  pdfAttached?: boolean;
+  pdfFileName?: string;
 }
 
 export interface OrderReceipt {

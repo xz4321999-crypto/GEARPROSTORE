@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
@@ -7,6 +7,9 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Download,
+  Eye,
+  FileText,
   Gift,
   MapPin,
   MessageCircle,
@@ -37,6 +40,12 @@ import {
 } from '../utils/promotions';
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
+import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
+import {
+  downloadReceiptPdfBlob,
+  GeneratedReceiptPdf,
+  generateReceiptPdfFromElement,
+} from '../utils/receiptPdf';
 
 interface CheckoutPageProps {
   cart: CartItem[];
@@ -46,7 +55,10 @@ interface CheckoutPageProps {
   onClearCart: () => void;
   onNavigate: (page: PageId) => void;
   onSubmitOrder: (payload: CreateOrderPayload) => Promise<OrderReceipt>;
-  onRetryAdminSync?: (order: OrderReceipt) => Promise<AdminSyncStatus>;
+  onRetryAdminSync?: (
+    order: OrderReceipt,
+    pdfAttachment?: { base64: string; fileName: string }
+  ) => Promise<AdminSyncStatus>;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
   onViewTracking: (orderId: string) => void;
 }
@@ -159,6 +171,11 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [draftCancelledNotice, setDraftCancelledNotice] = useState<string | null>(null);
+  const [generatedPdf, setGeneratedPdf] = useState<GeneratedReceiptPdf | null>(null);
+  const [pdfGenerating, setPdfGenerating] = useState(false);
+  const [showPdfPreview, setShowPdfPreview] = useState(true);
+  const pdfDocRef = useRef<HTMLDivElement>(null);
+  const autoSyncedPdfOrderRef = useRef<string | null>(null);
 
   const summary = calculateCartSummary(cart, deliveryMethod);
 
@@ -179,6 +196,63 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       .then((url) => setQrSvgDataUrl(url))
       .catch(() => setQrSvgDataUrl(''));
   }, [summary.total]);
+
+  // Automatically generate binary A4 PDF receipt and push it to admingpt-swart.vercel.app when checkmark receipt renders
+  useEffect(() => {
+    if (!receipt || receipt.status === 'cancelled' || receipt.shippingStage === 'cancelled') {
+      return;
+    }
+    if (autoSyncedPdfOrderRef.current === receipt.orderId) {
+      return;
+    }
+
+    let cancelled = false;
+    autoSyncedPdfOrderRef.current = receipt.orderId;
+    setGeneratedPdf(null);
+    setPdfGenerating(true);
+
+    const timer = window.setTimeout(async () => {
+      const targetEl = pdfDocRef.current;
+      if (!targetEl || cancelled) {
+        if (!cancelled) setPdfGenerating(false);
+        return;
+      }
+
+      try {
+        const pdf = await generateReceiptPdfFromElement(
+          targetEl,
+          `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
+        );
+        if (cancelled) return;
+        setGeneratedPdf(pdf);
+
+        if (onRetryAdminSync) {
+          const updatedSync = await onRetryAdminSync(receipt, {
+            base64: pdf.base64,
+            fileName: pdf.fileName,
+          });
+          if (!cancelled) {
+            setReceipt((prev) =>
+              prev && prev.orderId === receipt.orderId
+                ? { ...prev, adminSync: updatedSync }
+                : prev
+            );
+          }
+        }
+      } catch {
+        // Non-blocking fallback: structured order JSON already synced
+      } finally {
+        if (!cancelled) {
+          setPdfGenerating(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [receipt, onRetryAdminSync]);
 
   const handleCopyAccount = () => {
     navigator.clipboard?.writeText(STORE_CONTACT.bankAccountNumber);
@@ -359,12 +433,22 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               }`}
             >
               {receipt.adminSync.synced ? (
-                <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
-                  <span>
-                    ส่งข้อมูลคำสั่งซื้อและที่อยู่จัดส่งเข้าเว็บแอดมิน (
-                    <strong className="text-white">admingpt-swart.vercel.app</strong>) เรียบร้อยแล้ว
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
+                    <span>
+                      ส่งข้อมูลคำสั่งซื้อ
+                      {receipt.adminSync.pdfAttached ? ' พร้อมไฟล์ใบเสร็จ PDF' : ''} เข้าเว็บแอดมิน (
+                      <strong className="text-white">admingpt-swart.vercel.app</strong>) เรียบร้อยแล้ว
+                      {receipt.adminSync.pdfFileName ? ` · ${receipt.adminSync.pdfFileName}` : ''}
+                    </span>
+                  </div>
+                  {pdfGenerating && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[#00E5FF]">
+                      <RefreshCw className="h-3 w-3 animate-spin" />
+                      <span>กำลังแปลงแบบฟอร์มเป็น PDF...</span>
+                    </span>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -384,11 +468,24 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   {onRetryAdminSync && (
                     <button
                       type="button"
-                      disabled={retryingAdminSync}
+                      disabled={retryingAdminSync || pdfGenerating}
                       onClick={async () => {
                         setRetryingAdminSync(true);
                         try {
-                          const updatedSync = await onRetryAdminSync(receipt);
+                          let pdfToSend = generatedPdf;
+                          if (!pdfToSend && pdfDocRef.current) {
+                            pdfToSend = await generateReceiptPdfFromElement(
+                              pdfDocRef.current,
+                              `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
+                            );
+                            setGeneratedPdf(pdfToSend);
+                          }
+                          const updatedSync = await onRetryAdminSync(
+                            receipt,
+                            pdfToSend
+                              ? { base64: pdfToSend.base64, fileName: pdfToSend.fileName }
+                              : undefined
+                          );
                           setReceipt((prev) =>
                             prev ? { ...prev, adminSync: updatedSync } : prev
                           );
@@ -410,6 +507,81 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               )}
             </div>
           )}
+
+          {/* Receipt PDF Actions & Form Preview */}
+          <div className="mt-5 rounded-lg border border-[#D6B45A]/55 bg-[#0B192C] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <FileText className="h-4 w-4 shrink-0 text-[#D6B45A]" />
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    แบบฟอร์มใบเสร็จรับเงิน PDF (GEARPRO-Receipt-RCP-{receipt.orderId}.pdf)
+                  </p>
+                  <p className="text-[11px] text-[#CBD5E1]">
+                    {pdfGenerating
+                      ? 'กำลังแปลงใบเสร็จเป็นไฟล์ PDF และส่งไปยัง admingpt-swart.vercel.app...'
+                      : generatedPdf
+                        ? `สร้างไฟล์ PDF สำเร็จ (${Math.max(1, Math.round(generatedPdf.sizeBytes / 1024))} KB)`
+                        : 'พร้อมดาวน์โหลดใบเสร็จรูปแบบ A4'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPdfPreview((prev) => !prev)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/20 bg-[#152A42] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#00E5FF] hover:text-[#00E5FF]"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>{showPdfPreview ? 'ซ่อนแบบฟอร์ม' : 'ดูแบบฟอร์ม PDF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={pdfGenerating}
+                  onClick={async () => {
+                    if (generatedPdf) {
+                      downloadReceiptPdfBlob(generatedPdf.blob, generatedPdf.fileName);
+                      return;
+                    }
+                    if (!pdfDocRef.current) return;
+                    setPdfGenerating(true);
+                    try {
+                      const pdf = await generateReceiptPdfFromElement(
+                        pdfDocRef.current,
+                        `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
+                      );
+                      setGeneratedPdf(pdf);
+                      downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
+                    } finally {
+                      setPdfGenerating(false);
+                    }
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#D6B45A] bg-[#D6B45A] px-3.5 py-1.5 text-xs font-bold text-[#0B192C] hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{pdfGenerating ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
+                </button>
+              </div>
+            </div>
+
+            {showPdfPreview && (
+              <div className="mt-4 overflow-x-auto rounded-lg border border-white/10 bg-[#07111E] p-3">
+                <div className="mx-auto w-[794px] origin-top overflow-hidden rounded shadow-2xl">
+                  <ReceiptPdfDocument order={receipt} />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Dedicated off-screen A4 capture target for crisp PDF generation */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed top-0 -left-[12000px] z-[-1] opacity-100"
+          >
+            <ReceiptPdfDocument ref={pdfDocRef} order={receipt} />
+          </div>
 
           <div className="mt-6 space-y-2.5 rounded-lg border border-[#D6B45A]/45 bg-[#0B192C] p-5 text-sm">
             <div className="flex justify-between gap-4">

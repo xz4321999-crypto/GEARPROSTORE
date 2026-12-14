@@ -429,14 +429,25 @@ export default function App() {
     return createdOrder;
   };
 
-  const handleRetryAdminSync = async (order: OrderReceipt): Promise<AdminSyncStatus> => {
+  const handleRetryAdminSync = async (
+    order: OrderReceipt,
+    pdfAttachment?: { base64: string; fileName: string }
+  ): Promise<AdminSyncStatus> => {
     const response = await fetch(
       `/api/orders/${encodeURIComponent(order.orderId)}/sync-admin`,
       {
         method: 'POST',
         credentials: 'include',
         headers: buildApiHeaders(true),
-        body: JSON.stringify({ order }),
+        body: JSON.stringify({
+          order,
+          ...(pdfAttachment
+            ? {
+                receiptPdfBase64: pdfAttachment.base64,
+                receiptPdfFileName: pdfAttachment.fileName,
+              }
+            : {}),
+        }),
       }
     );
     const data = await safeReadJson<{ adminSync?: AdminSyncStatus; error?: string }>(response);

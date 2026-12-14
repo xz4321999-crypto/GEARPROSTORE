@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Clock,
   Copy,
+  FileText,
   History,
   MapPin,
   Package,
@@ -23,6 +24,8 @@ import { AdminSyncStatus, CartItem, OrderReceipt, PageId, Product, ShippingStage
 import { formatThb } from '../utils/promotions';
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
+import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
+import { downloadReceiptPdfBlob, generateReceiptPdfFromElement } from '../utils/receiptPdf';
 
 interface TrackingPageProps {
   orders: OrderReceipt[];
@@ -31,7 +34,10 @@ interface TrackingPageProps {
   highlightedOrderId: string | null;
   onAdvanceShippingStage: (orderId: string) => Promise<void> | void;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
-  onRetryAdminSync?: (order: OrderReceipt) => Promise<AdminSyncStatus>;
+  onRetryAdminSync?: (
+    order: OrderReceipt,
+    pdfAttachment?: { base64: string; fileName: string }
+  ) => Promise<AdminSyncStatus>;
   onReorderItems?: (items: CartItem[]) => void;
   onNavigate: (page: PageId) => void;
 }
@@ -97,6 +103,25 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
   const [retryResults, setRetryResults] = useState<Record<string, AdminSyncStatus>>({});
+  const [pdfRenderOrder, setPdfRenderOrder] = useState<OrderReceipt | null>(null);
+  const [downloadingPdfOrderId, setDownloadingPdfOrderId] = useState<string | null>(null);
+  const trackingPdfRef = useRef<HTMLDivElement>(null);
+
+  const handleDownloadOrderPdf = async (order: OrderReceipt) => {
+    setDownloadingPdfOrderId(order.orderId);
+    setPdfRenderOrder(order);
+    await new Promise((resolve) => window.setTimeout(resolve, 180));
+    try {
+      if (!trackingPdfRef.current) return;
+      const pdf = await generateReceiptPdfFromElement(
+        trackingPdfRef.current,
+        `GEARPRO-Receipt-RCP-${order.orderId}.pdf`
+      );
+      downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
+    } finally {
+      setDownloadingPdfOrderId(null);
+    }
+  };
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -793,45 +818,66 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                         ))}
                       </div>
 
-                      {!isCancelled && (
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {order.shippingStage !== 'delivered' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleAdvanceClick(order.orderId)}
-                              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#00E5FF]/70 bg-[#152A42] px-3.5 py-2 text-xs font-semibold text-[#00E5FF] transition-colors hover:bg-[#00E5FF] hover:text-[#0B192C]"
-                            >
-                              <ClipboardCheck className="h-3.5 w-3.5" />
-                              <span>
-                                {order.shippingStage === 'preparing'
-                                  ? order.deliveryMethod === 'pickup'
-                                    ? 'อัปเดต: พร้อมรับหน้าร้าน'
-                                    : 'อัปเดต: ส่งมอบขนส่งแล้ว'
-                                  : order.deliveryMethod === 'pickup'
-                                    ? 'อัปเดต: รับสินค้าเรียบร้อย'
-                                    : 'อัปเดต: จัดส่งสำเร็จ'}
-                              </span>
-                            </button>
-                          )}
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={downloadingPdfOrderId === order.orderId}
+                          onClick={() => void handleDownloadOrderPdf(order)}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#D6B45A]/70 bg-[#152A42] px-3.5 py-2 text-xs font-semibold text-[#D6B45A] transition-colors hover:bg-[#D6B45A] hover:text-[#0B192C] disabled:opacity-60"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span>
+                            {downloadingPdfOrderId === order.orderId
+                              ? 'กำลังสร้าง PDF...'
+                              : 'ใบเสร็จ PDF'}
+                          </span>
+                        </button>
 
-                          {order.shippingStage === 'preparing' && (
-                            <button
-                              type="button"
-                              onClick={() => setCancelTargetOrder(order)}
-                              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#EF4444]/65 bg-[#450A0A]/50 px-3.5 py-2 text-xs font-semibold text-[#FCA5A5] transition-colors hover:border-[#EF4444] hover:text-white"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>ยกเลิกคำสั่งซื้อ</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
+                        {!isCancelled && order.shippingStage !== 'delivered' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleAdvanceClick(order.orderId)}
+                            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#00E5FF]/70 bg-[#152A42] px-3.5 py-2 text-xs font-semibold text-[#00E5FF] transition-colors hover:bg-[#00E5FF] hover:text-[#0B192C]"
+                          >
+                            <ClipboardCheck className="h-3.5 w-3.5" />
+                            <span>
+                              {order.shippingStage === 'preparing'
+                                ? order.deliveryMethod === 'pickup'
+                                  ? 'อัปเดต: พร้อมรับหน้าร้าน'
+                                  : 'อัปเดต: ส่งมอบขนส่งแล้ว'
+                                : order.deliveryMethod === 'pickup'
+                                  ? 'อัปเดต: รับสินค้าเรียบร้อย'
+                                  : 'อัปเดต: จัดส่งสำเร็จ'}
+                            </span>
+                          </button>
+                        )}
+
+                        {!isCancelled && order.shippingStage === 'preparing' && (
+                          <button
+                            type="button"
+                            onClick={() => setCancelTargetOrder(order)}
+                            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#EF4444]/65 bg-[#450A0A]/50 px-3.5 py-2 text-xs font-semibold text-[#FCA5A5] transition-colors hover:border-[#EF4444] hover:text-white"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            <span>ยกเลิกคำสั่งซื้อ</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {pdfRenderOrder && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 -left-[12000px] z-[-1] opacity-100"
+        >
+          <ReceiptPdfDocument ref={trackingPdfRef} order={pdfRenderOrder} />
         </div>
       )}
 
