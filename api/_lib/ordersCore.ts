@@ -74,6 +74,7 @@ const DATA_DIR = IS_VERCEL
   ? path.join(os.tmpdir(), 'gearpro-store-data')
   : path.resolve(process.cwd(), '.data');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
+const RECEIPTS_DIR = path.resolve(DATA_DIR, 'receipts');
 const SECRET_FILE = path.join(DATA_DIR, '.device-secret');
 const DEFAULT_ADMIN_ORDER_API_URL = 'https://admingpt-swart.vercel.app/api/orders';
 
@@ -82,6 +83,35 @@ export const IS_EPHEMERAL_STORAGE = IS_VERCEL;
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function saveReceiptPdfToDisk(
+  orderId: string,
+  pdfAttachment: ReceiptPdfAttachment
+): string | null {
+  if (!/^GP-\d{6}$/.test(orderId)) return null;
+  try {
+    ensureDataDir();
+    if (!fs.existsSync(RECEIPTS_DIR)) {
+      fs.mkdirSync(RECEIPTS_DIR, { recursive: true });
+    }
+    const baseName = path.basename(pdfAttachment.fileName).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeFileName = baseName.endsWith('.pdf') ? baseName : `GEARPRO-Receipt-RCP-${orderId}.pdf`;
+    const resolvedPath = path.resolve(RECEIPTS_DIR, safeFileName);
+    if (!resolvedPath.startsWith(RECEIPTS_DIR + path.sep)) {
+      return null;
+    }
+    const pdfBuffer = Buffer.from(pdfAttachment.base64, 'base64');
+    if (pdfBuffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return null;
+    }
+    const tempPath = `${resolvedPath}.tmp`;
+    fs.writeFileSync(tempPath, pdfBuffer);
+    fs.renameSync(tempPath, resolvedPath);
+    return safeFileName;
+  } catch {
+    return null;
   }
 }
 
@@ -1305,8 +1335,12 @@ export async function handleSyncOrderToAdmin(
   }
 
   const pdfAttachment = extractValidatedPdfAttachment(body, orderId);
+  const savedPdfFileName = pdfAttachment ? saveReceiptPdfToDisk(orderId, pdfAttachment) : null;
   const adminSync = await forwardOrderToAdminSite(targetOrder, pdfAttachment);
-  sendJson(res, adminSync.synced ? 200 : 502, { adminSync });
+  sendJson(res, adminSync.synced ? 200 : 502, {
+    adminSync,
+    ...(savedPdfFileName ? { savedPdfFileName } : {}),
+  });
 }
 
 function resolveSafeAdminReceiptEndpoint(orderId: string): URL {

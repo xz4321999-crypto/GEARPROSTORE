@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  FileText,
   History,
   MapPin,
   Package,
@@ -22,7 +21,6 @@ import { STORE_ASSETS, STORE_CONTACT } from '../data/catalog';
 import {
   AdminSyncStatus,
   CartItem,
-  FetchedReceiptPayload,
   OrderReceipt,
   PageId,
   Product,
@@ -31,7 +29,6 @@ import {
 import { formatThb } from '../utils/promotions';
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
-import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
 
 interface TrackingPageProps {
   orders: OrderReceipt[];
@@ -44,7 +41,6 @@ interface TrackingPageProps {
     order: OrderReceipt,
     pdfAttachment?: { base64: string; fileName: string }
   ) => Promise<AdminSyncStatus>;
-  onFetchReceipt: (order: OrderReceipt) => Promise<FetchedReceiptPayload>;
   onReorderItems?: (items: CartItem[]) => void;
   onNavigate: (page: PageId) => void;
 }
@@ -100,14 +96,12 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   highlightedOrderId,
   onCancelOrder,
   onRetryAdminSync,
-  onFetchReceipt,
   onReorderItems,
   onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [cancelTargetOrder, setCancelTargetOrder] = useState<OrderReceipt | null>(null);
-  const [receiptTargetOrder, setReceiptTargetOrder] = useState<OrderReceipt | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
   const [retryResults, setRetryResults] = useState<Record<string, AdminSyncStatus>>({});
@@ -521,37 +515,26 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Header Right Controls: View Receipt + Tracking Number Box */}
-                  <div className="flex flex-wrap items-center gap-3 lg:justify-end">
+                  {/* Tracking Number Box */}
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-[#0B192C] px-4 py-2.5 lg:justify-end">
+                    <div>
+                      <span className="block text-[11px] text-[#CBD5E1]">
+                        {order.deliveryMethod === 'pickup'
+                          ? 'รหัสรับสินค้าหน้าร้าน'
+                          : 'เลขติดตามพัสดุ (Flash / Kerry)'}
+                      </span>
+                      <span className="font-mono-num text-sm font-bold text-[#D6B45A]">
+                        {order.trackingNumber}
+                      </span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setReceiptTargetOrder(order)}
-                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[#D6B45A] bg-[#0B192C] px-4 py-2 text-xs font-bold text-[#D6B45A] transition-colors hover:bg-[#D6B45A] hover:text-[#0B192C]"
+                      onClick={() => handleCopyTracking(order.trackingNumber)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#D6B45A]/50 px-2.5 py-1.5 text-xs font-semibold text-[#D6B45A] transition-colors hover:border-[#00E5FF] hover:text-[#00E5FF]"
                     >
-                      <FileText className="h-4 w-4 shrink-0" />
-                      <span>ดูใบเสร็จรับเงิน</span>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>{copiedCode === order.trackingNumber ? 'คัดลอกแล้ว' : 'คัดลอก'}</span>
                     </button>
-
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-[#0B192C] px-4 py-2.5 lg:justify-end">
-                      <div>
-                        <span className="block text-[11px] text-[#CBD5E1]">
-                          {order.deliveryMethod === 'pickup'
-                            ? 'รหัสรับสินค้าหน้าร้าน'
-                            : 'เลขติดตามพัสดุ (Flash / Kerry)'}
-                        </span>
-                        <span className="font-mono-num text-sm font-bold text-[#D6B45A]">
-                          {order.trackingNumber}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyTracking(order.trackingNumber)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#D6B45A]/50 px-2.5 py-1.5 text-xs font-semibold text-[#D6B45A] transition-colors hover:border-[#00E5FF] hover:text-[#00E5FF]"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>{copiedCode === order.trackingNumber ? 'คัดลอกแล้ว' : 'คัดลอก'}</span>
-                      </button>
-                    </div>
                   </div>
                 </div>
 
@@ -829,12 +812,6 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
           })}
         </div>
       )}
-
-      <ReceiptViewerModal
-        order={receiptTargetOrder}
-        onFetchReceipt={onFetchReceipt}
-        onClose={() => setReceiptTargetOrder(null)}
-      />
 
       {cancelTargetOrder && (
         <CancelOrderModal

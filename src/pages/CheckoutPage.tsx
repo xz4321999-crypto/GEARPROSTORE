@@ -7,7 +7,6 @@ import {
   Clock,
   Copy,
   CreditCard,
-  FileText,
   Gift,
   ImagePlus,
   MapPin,
@@ -29,7 +28,6 @@ import {
   AdminSyncStatus,
   CartItem,
   CreateOrderPayload,
-  FetchedReceiptPayload,
   OrderReceipt,
   PageId,
   Product,
@@ -42,7 +40,6 @@ import {
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
 import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
-import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
 import {
   GeneratedReceiptPdf,
   generateReceiptPdfFromElement,
@@ -60,7 +57,6 @@ interface CheckoutPageProps {
     order: OrderReceipt,
     pdfAttachment?: { base64: string; fileName: string }
   ) => Promise<AdminSyncStatus>;
-  onFetchReceipt: (order: OrderReceipt) => Promise<FetchedReceiptPayload>;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
   onViewTracking: (orderId: string) => void;
 }
@@ -197,7 +193,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   onNavigate,
   onSubmitOrder,
   onRetryAdminSync,
-  onFetchReceipt,
   onCancelOrder,
   onViewTracking,
 }) => {
@@ -220,7 +215,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [draftCancelledNotice, setDraftCancelledNotice] = useState<string | null>(null);
   const [generatedPdf, setGeneratedPdf] = useState<GeneratedReceiptPdf | null>(null);
   const [pdfGenerating, setPdfGenerating] = useState(false);
-  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const pdfDocRef = useRef<HTMLDivElement>(null);
   const slipInputRef = useRef<HTMLInputElement>(null);
   const autoSyncedPdfOrderRef = useRef<string | null>(null);
@@ -689,15 +683,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
-            <button
-              type="button"
-              onClick={() => setReceiptModalOpen(true)}
-              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-6 py-2.5 text-sm font-bold text-[#0B192C] shadow-[0_0_20px_rgba(214,180,90,0.28)] transition-all hover:brightness-110"
-            >
-              <FileText className="h-4 w-4" />
-              <span>ดูใบเสร็จรับเงิน</span>
-            </button>
-
             {!isCancelled && (
               <button
                 type="button"
@@ -748,12 +733,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             )}
           </div>
         </div>
-
-        <ReceiptViewerModal
-          order={receiptModalOpen ? receipt : null}
-          onFetchReceipt={onFetchReceipt}
-          onClose={() => setReceiptModalOpen(false)}
-        />
 
         <CancelOrderModal
           isOpen={cancelModalOpen}
