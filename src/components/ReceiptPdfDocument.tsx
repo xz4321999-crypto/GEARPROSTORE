@@ -5,6 +5,9 @@ import { numberToThaiBahtText } from '../utils/receiptPdf';
 
 interface ReceiptPdfDocumentProps {
   order: OrderReceipt;
+  receiptNumberOverride?: string;
+  receiptDateOverride?: string;
+  notesOverride?: string;
 }
 
 const formatDecimalThb = (amount: number): string =>
@@ -36,10 +39,10 @@ const getDispatchNoteForReceipt = (order: OrderReceipt): string => {
 };
 
 export const ReceiptPdfDocument = React.forwardRef<HTMLDivElement, ReceiptPdfDocumentProps>(
-  ({ order }, ref) => {
+  ({ order, receiptNumberOverride, receiptDateOverride, notesOverride }, ref) => {
     const isCancelled = order.status === 'cancelled' || order.shippingStage === 'cancelled';
-    const receiptNumber = `RCP-${order.orderId}`;
-    const receiptDate = getThaiLongDate(order);
+    const receiptNumber = receiptNumberOverride || `RCP-${order.orderId}`;
+    const receiptDate = receiptDateOverride || getThaiLongDate(order);
     const beforeVat = Number((order.total / 1.07).toFixed(2));
     const vatAmount = Number((order.total - beforeVat).toFixed(2));
     const bahtText = numberToThaiBahtText(order.total);
@@ -213,9 +216,9 @@ export const ReceiptPdfDocument = React.forwardRef<HTMLDivElement, ReceiptPdfDoc
 
               <div className="space-y-1.5 text-[10.5px] leading-[1.5] text-[#475569]">
                 <p>
-                  <strong className="text-[#0F172A]">หมายเหตุ:</strong> รหัสติดตามพัสดุ:{' '}
-                  {order.trackingNumber} · กำหนดจัดส่ง: {getDispatchNoteForReceipt(order)} ·
-                  แจ้งโอนเมื่อ: {order.paidAt}
+                  <strong className="text-[#0F172A]">หมายเหตุ:</strong>{' '}
+                  {notesOverride ||
+                    `รหัสติดตามพัสดุ: ${order.trackingNumber} · กำหนดจัดส่ง: ${getDispatchNoteForReceipt(order)} · แจ้งโอนเมื่อ: ${order.paidAt}`}
                 </p>
                 <p>• สินค้าทุกชิ้นเป็นของแท้ 100% รับประกันศูนย์ไทยตามเงื่อนไขผู้ผลิต</p>
                 <p>• โปรดเก็บใบเสร็จฉบับนี้ไว้เป็นหลักฐานสำหรับใช้สิทธิ์รับประกันหรือเคลมสินค้า</p>

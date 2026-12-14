@@ -36,6 +36,7 @@ import {
   CartItem,
   CategoryId,
   CreateOrderPayload,
+  FetchedReceiptPayload,
   OrderReceipt,
   PageId,
   Product,
@@ -527,6 +528,29 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleFetchOrderReceipt = useCallback(
+    async (order: OrderReceipt): Promise<FetchedReceiptPayload> => {
+      const response = await fetch(
+        `/api/orders/${encodeURIComponent(order.orderId)}/receipt`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildApiHeaders(true),
+          body: JSON.stringify({ order }),
+        }
+      );
+      const data = await safeReadJson<FetchedReceiptPayload & { error?: string }>(response);
+      if (!response.ok || !data?.order) {
+        throw new Error(
+          data?.error ||
+            `ไม่สามารถดึงข้อมูลใบเสร็จรับเงินได้ (HTTP ${response.status})`
+        );
+      }
+      return data;
+    },
+    [buildApiHeaders, safeReadJson]
+  );
+
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
@@ -616,6 +640,7 @@ export default function App() {
             onNavigate={setActivePage}
             onSubmitOrder={handleSubmitOrder}
             onRetryAdminSync={handleRetryAdminSync}
+            onFetchReceipt={handleFetchOrderReceipt}
             onCancelOrder={handleCancelOrder}
             onViewTracking={handleViewTracking}
           />
@@ -630,6 +655,7 @@ export default function App() {
             onAdvanceShippingStage={handleAdvanceShippingStage}
             onCancelOrder={handleCancelOrder}
             onRetryAdminSync={handleRetryAdminSync}
+            onFetchReceipt={handleFetchOrderReceipt}
             onReorderItems={(items) => {
               handleAddItemsToCart(items);
             }}

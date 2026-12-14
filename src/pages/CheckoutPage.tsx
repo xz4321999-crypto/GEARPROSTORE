@@ -7,10 +7,9 @@ import {
   Clock,
   Copy,
   CreditCard,
-  Download,
-  Eye,
   FileText,
   Gift,
+  ImagePlus,
   MapPin,
   MessageCircle,
   Minus,
@@ -22,6 +21,7 @@ import {
   ShoppingBag,
   Trash2,
   Truck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { PRODUCTS, STORE_ASSETS, STORE_CONTACT } from '../data/catalog';
@@ -29,6 +29,7 @@ import {
   AdminSyncStatus,
   CartItem,
   CreateOrderPayload,
+  FetchedReceiptPayload,
   OrderReceipt,
   PageId,
   Product,
@@ -41,8 +42,8 @@ import {
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
 import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
+import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
 import {
-  downloadReceiptPdfBlob,
   GeneratedReceiptPdf,
   generateReceiptPdfFromElement,
 } from '../utils/receiptPdf';
@@ -59,8 +60,51 @@ interface CheckoutPageProps {
     order: OrderReceipt,
     pdfAttachment?: { base64: string; fileName: string }
   ) => Promise<AdminSyncStatus>;
+  onFetchReceipt: (order: OrderReceipt) => Promise<FetchedReceiptPayload>;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
   onViewTracking: (orderId: string) => void;
+}
+
+async function compressSlipImageFile(
+  file: File
+): Promise<{ dataUrl: string; fileName: string }> {
+  if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+    throw new Error('กรุณาเลือกไฟล์รูปภาพสลิป (.jpg, .png หรือ .webp) เท่านั้น');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('ขนาดไฟล์สลิปใหญ่เกิน 8 MB กรุณาเลือกไฟล์ที่เล็กลง');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์สลิปได้'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('ไฟล์รูปภาพสลิปไม่ถูกต้อง'));
+    image.src = rawDataUrl;
+  });
+
+  const maxDim = 920;
+  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl: rawDataUrl, fileName: file.name };
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+  const compressedUrl = canvas.toDataURL('image/jpeg', 0.72);
+  return { dataUrl: compressedUrl, fileName: file.name };
 }
 
 const AnimatedSuccessCheckmark: React.FC = () => {
@@ -153,6 +197,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   onNavigate,
   onSubmitOrder,
   onRetryAdminSync,
+  onFetchReceipt,
   onCancelOrder,
   onViewTracking,
 }) => {
@@ -165,6 +210,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [copiedBank, setCopiedBank] = useState(false);
   const [transferConfirmed, setTransferConfirmed] = useState(false);
   const [transferConfirmedAt, setTransferConfirmedAt] = useState<string | null>(null);
+  const [paymentSlipDataUrl, setPaymentSlipDataUrl] = useState<string | null>(null);
+  const [paymentSlipFileName, setPaymentSlipFileName] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [retryingAdminSync, setRetryingAdminSync] = useState(false);
   const [formError, setFormError] = useState('');
@@ -173,8 +220,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [draftCancelledNotice, setDraftCancelledNotice] = useState<string | null>(null);
   const [generatedPdf, setGeneratedPdf] = useState<GeneratedReceiptPdf | null>(null);
   const [pdfGenerating, setPdfGenerating] = useState(false);
-  const [showPdfPreview, setShowPdfPreview] = useState(true);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const pdfDocRef = useRef<HTMLDivElement>(null);
+  const slipInputRef = useRef<HTMLInputElement>(null);
   const autoSyncedPdfOrderRef = useRef<string | null>(null);
 
   const summary = calculateCartSummary(cart, deliveryMethod);
@@ -269,6 +317,30 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     if (formError) setFormError('');
   };
 
+  const handleSlipFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError('');
+    try {
+      const compressed = await compressSlipImageFile(file);
+      setPaymentSlipDataUrl(compressed.dataUrl);
+      setPaymentSlipFileName(compressed.fileName);
+      setTransferConfirmed(true);
+      setTransferConfirmedAt((prev) => prev || new Date().toLocaleString('th-TH'));
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดไฟล์สลิปได้'
+      );
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveSlip = () => {
+    setPaymentSlipDataUrl(null);
+    setPaymentSlipFileName(null);
+  };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -286,8 +358,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setFormError('กรุณากรอกที่อยู่สำหรับจัดส่งทั่วประเทศไทย');
       return;
     }
-    if (!transferConfirmed) {
-      setFormError('กรุณากดปุ่ม "โอนเงินเรียบร้อยแล้ว" หลังชำระเงินก่อนกดยืนยันคำสั่งซื้อ');
+    if (!transferConfirmed && !paymentSlipDataUrl) {
+      setFormError('กรุณากดปุ่ม "โอนเงินเรียบร้อยแล้ว" หรืออัปโหลดสลิปโอนเงินก่อนยืนยันคำสั่งซื้อ');
       return;
     }
 
@@ -305,6 +377,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         paymentMethod,
         transferConfirmed: true,
         paidAt,
+        ...(paymentSlipDataUrl ? { paymentSlipDataUrl } : {}),
+        ...(paymentSlipFileName ? { paymentSlipFileName } : {}),
         items: [...cart],
         bundleDiscount: summary.bundleDiscount,
         freeGiftName: summary.freeGiftName,
@@ -314,6 +388,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setDraftCancelledNotice(null);
       setTransferConfirmed(false);
       setTransferConfirmedAt(null);
+      setPaymentSlipDataUrl(null);
+      setPaymentSlipFileName(null);
       onClearCart();
     } catch (err) {
       setFormError(
@@ -364,6 +440,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setAddress('');
     setTransferConfirmed(false);
     setTransferConfirmedAt(null);
+    setPaymentSlipDataUrl(null);
+    setPaymentSlipFileName(null);
     setFormError('');
     setDraftCancelledNotice(`ยกเลิกคำสั่งซื้อเรียบร้อยแล้ว (เหตุผล: ${reason})`);
   };
@@ -508,73 +586,6 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             </div>
           )}
 
-          {/* Receipt PDF Actions & Form Preview */}
-          <div className="mt-5 rounded-lg border border-[#D6B45A]/55 bg-[#0B192C] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <FileText className="h-4 w-4 shrink-0 text-[#D6B45A]" />
-                <div>
-                  <p className="text-xs font-bold text-white">
-                    แบบฟอร์มใบเสร็จรับเงิน PDF (GEARPRO-Receipt-RCP-{receipt.orderId}.pdf)
-                  </p>
-                  <p className="text-[11px] text-[#CBD5E1]">
-                    {pdfGenerating
-                      ? 'กำลังแปลงใบเสร็จเป็นไฟล์ PDF และส่งไปยัง admingpt-swart.vercel.app...'
-                      : generatedPdf
-                        ? `สร้างไฟล์ PDF สำเร็จ (${Math.max(1, Math.round(generatedPdf.sizeBytes / 1024))} KB)`
-                        : 'พร้อมดาวน์โหลดใบเสร็จรูปแบบ A4'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowPdfPreview((prev) => !prev)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/20 bg-[#152A42] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#00E5FF] hover:text-[#00E5FF]"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>{showPdfPreview ? 'ซ่อนแบบฟอร์ม' : 'ดูแบบฟอร์ม PDF'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={pdfGenerating}
-                  onClick={async () => {
-                    if (generatedPdf) {
-                      downloadReceiptPdfBlob(generatedPdf.blob, generatedPdf.fileName);
-                      return;
-                    }
-                    if (!pdfDocRef.current) return;
-                    setPdfGenerating(true);
-                    try {
-                      const pdf = await generateReceiptPdfFromElement(
-                        pdfDocRef.current,
-                        `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
-                      );
-                      setGeneratedPdf(pdf);
-                      downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
-                    } finally {
-                      setPdfGenerating(false);
-                    }
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#D6B45A] bg-[#D6B45A] px-3.5 py-1.5 text-xs font-bold text-[#0B192C] hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{pdfGenerating ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
-                </button>
-              </div>
-            </div>
-
-            {showPdfPreview && (
-              <div className="mt-4 overflow-x-auto rounded-lg border border-white/10 bg-[#07111E] p-3">
-                <div className="mx-auto w-[794px] origin-top overflow-hidden rounded shadow-2xl">
-                  <ReceiptPdfDocument order={receipt} />
-                </div>
-              </div>
-            )}
-          </div>
-
           {/* Dedicated off-screen A4 capture target for crisp PDF generation */}
           <div
             aria-hidden="true"
@@ -678,6 +689,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+            <button
+              type="button"
+              onClick={() => setReceiptModalOpen(true)}
+              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-6 py-2.5 text-sm font-bold text-[#0B192C] shadow-[0_0_20px_rgba(214,180,90,0.28)] transition-all hover:brightness-110"
+            >
+              <FileText className="h-4 w-4" />
+              <span>ดูใบเสร็จรับเงิน</span>
+            </button>
+
             {!isCancelled && (
               <button
                 type="button"
@@ -728,6 +748,12 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             )}
           </div>
         </div>
+
+        <ReceiptViewerModal
+          order={receiptModalOpen ? receipt : null}
+          onFetchReceipt={onFetchReceipt}
+          onClose={() => setReceiptModalOpen(false)}
+        />
 
         <CancelOrderModal
           isOpen={cancelModalOpen}
@@ -1162,8 +1188,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               </div>
             )}
 
-            {/* Step 2: Explicit Transfer Confirmation Button */}
-            <div className="mt-4">
+            {/* Step 2: Explicit Transfer Confirmation Button OR Slip Upload */}
+            <div className="mt-4 space-y-2.5">
               <button
                 type="button"
                 onClick={handleToggleTransferConfirmed}
@@ -1189,7 +1215,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                     <span className="block text-[11px] text-[#CBD5E1]">
                       {transferConfirmed && transferConfirmedAt
                         ? `บันทึกการโอนเมื่อ ${transferConfirmedAt}`
-                        : 'เมื่อชำระเงินเสร็จแล้ว กดปุ่มนี้ก่อนยืนยันคำสั่งซื้อ'}
+                        : 'เมื่อชำระเงินเสร็จแล้ว กดปุ่มนี้หรืออัปโหลดสลิปด้านล่าง'}
                     </span>
                   </span>
                 </span>
@@ -1203,6 +1229,51 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   {transferConfirmed ? 'ยืนยันแล้ว' : 'กดแจ้งโอน'}
                 </span>
               </button>
+
+              <input
+                ref={slipInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => void handleSlipFileChange(e)}
+                className="hidden"
+              />
+
+              {paymentSlipDataUrl ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-[#10B981]/60 bg-[#0B192C] p-3 text-xs">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <img
+                      src={paymentSlipDataUrl}
+                      alt="ตัวอย่างสลิปโอนเงิน"
+                      className="h-11 w-11 shrink-0 rounded border border-[#D6B45A]/50 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-white">
+                        {paymentSlipFileName || 'แนบสลิปโอนเงินแล้ว'}
+                      </p>
+                      <p className="text-[11px] text-[#6EE7B7]">
+                        แนบสลิปสำเร็จ · พร้อมส่งยืนยันการชำระเงิน
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRemoveSlip}
+                    aria-label="ลบไฟล์สลิป"
+                    className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded border border-white/15 text-[#CBD5E1] hover:border-[#EF4444] hover:text-[#FCA5A5]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => slipInputRef.current?.click()}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#D6B45A]/55 bg-[#0B192C]/70 px-4 py-2.5 text-xs font-semibold text-[#D6B45A] transition-colors hover:border-[#00E5FF] hover:text-[#00E5FF]"
+                >
+                  <ImagePlus className="h-4 w-4 shrink-0" />
+                  <span>อัปโหลดสลิปโอนเงิน (ไม่บังคับ · JPG/PNG/WEBP)</span>
+                </button>
+              )}
             </div>
 
             <div className="mt-3 space-y-2.5">

@@ -117,6 +117,8 @@ export interface OrderReceipt {
   status?: 'confirmed' | 'cancelled';
   paymentStatus: 'paid' | 'cancelled';
   paidAt: string;
+  paymentSlipDataUrl?: string;
+  paymentSlipFileName?: string;
   shippingStage: ShippingStage;
   trackingNumber: string;
   statusHistory: OrderTimelineEntry[];
@@ -133,7 +135,20 @@ export interface CreateOrderPayload {
   paymentMethod: 'promptpay' | 'bank-transfer';
   transferConfirmed: boolean;
   paidAt: string;
+  paymentSlipDataUrl?: string;
+  paymentSlipFileName?: string;
   items: CartItem[];
   bundleDiscount: number;
   freeGiftName: string | null;
+}
+
+export interface FetchedReceiptPayload {
+  source: 'admin-receipt-api' | 'admin-orders-api' | 'store-order';
+  sourceLabel: string;
+  receiptNumber: string;
+  order: OrderReceipt;
+  receiptDate?: string;
+  notes?: string;
+  adminPdfBase64?: string;
+  adminPdfFileName?: string;
 }

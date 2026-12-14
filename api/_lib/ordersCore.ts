@@ -50,6 +50,8 @@ export interface StoredOrderRecord {
   status: 'confirmed' | 'cancelled';
   paymentStatus: 'paid' | 'cancelled';
   paidAt: string;
+  paymentSlipDataUrl?: string;
+  paymentSlipFileName?: string;
   shippingStage: ShippingStage;
   trackingNumber: string;
   statusHistory: OrderTimelineEntry[];
@@ -484,6 +486,7 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
 
   return {
     id: record.orderId,
+    order_code: record.orderId,
     receiptNumber: `RCP-${record.orderId}`,
     orderDate,
     receiptDate,
@@ -502,6 +505,8 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
         ? 'PromptPay QR'
         : 'โอนผ่านธนาคารกสิกรไทย',
     paymentStatus: record.paymentStatus,
+    ...(record.paymentSlipFileName ? { paymentSlipFileName: record.paymentSlipFileName } : {}),
+    ...(record.paymentSlipDataUrl ? { paymentSlipDataUrl: record.paymentSlipDataUrl } : {}),
     items: record.items.map((item) => ({
       sku: item.product.id,
       name: item.product.name,
@@ -606,12 +611,16 @@ async function forwardOrderToAdminSite(
 
     let pdfAccepted = Boolean(pdfAttachment && response.ok);
 
-    // If admin endpoint rejects large PDF payload, immediately retry with order data so the order never drops
-    if (pdfAttachment && (response.status === 413 || response.status === 400 || response.status === 422)) {
+    // If admin endpoint rejects large attachment payload (PDF or slip), retry with clean base order data so the order never drops
+    if (
+      (pdfAttachment || basePayload.paymentSlipDataUrl) &&
+      (response.status === 413 || response.status === 400 || response.status === 422)
+    ) {
+      const { paymentSlipDataUrl: _slip, ...compactPayload } = basePayload;
       response = await fetch(endpoint.toString(), {
         method: 'POST',
         headers: buildAdminBridgeHeaders(),
-        body: JSON.stringify(basePayload),
+        body: JSON.stringify(compactPayload),
         signal: AbortSignal.timeout(5000),
       });
       pdfAccepted = false;
@@ -857,6 +866,22 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
       ? 'วิทยาลัยอาชีวศึกษาเอเซีย (ร้านอยู่ภายในโรงเรียน)'
       : rawAddress;
 
+  const rawSlipDataUrl =
+    typeof body.paymentSlipDataUrl === 'string' ? body.paymentSlipDataUrl.trim() : '';
+  const paymentSlipDataUrl =
+    /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawSlipDataUrl) &&
+    rawSlipDataUrl.length <= 700_000
+      ? rawSlipDataUrl
+      : undefined;
+  const rawSlipFileName =
+    typeof body.paymentSlipFileName === 'string' ? body.paymentSlipFileName.trim().slice(0, 120) : '';
+  const paymentSlipFileName =
+    paymentSlipDataUrl && rawSlipFileName
+      ? rawSlipFileName.replace(/[^a-zA-Z0-9._\-\u0E00-\u0E7F ]/g, '_')
+      : paymentSlipDataUrl
+        ? `slip-${orderId}.jpg`
+        : undefined;
+
   const newRecord: StoredOrderRecord = {
     orderId,
     createdAt: nowStr,
@@ -874,6 +899,8 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
     status: 'confirmed',
     paymentStatus: 'paid',
     paidAt,
+    ...(paymentSlipDataUrl ? { paymentSlipDataUrl } : {}),
+    ...(paymentSlipFileName ? { paymentSlipFileName } : {}),
     shippingStage: 'preparing',
     trackingNumber,
     statusHistory: [
@@ -882,8 +909,8 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
         time: paidAt,
         detail:
           paymentMethod === 'promptpay'
-            ? `ยืนยันการโอนผ่าน PromptPay QR จำนวน ฿${formatThbServer(total)}`
-            : `ยืนยันการโอนผ่านบัญชีธนาคารกสิกรไทย จำนวน ฿${formatThbServer(total)}`,
+            ? `ยืนยันการโอนผ่าน PromptPay QR จำนวน ฿${formatThbServer(total)}${paymentSlipFileName ? ' (แนบสลิปแล้ว)' : ''}`
+            : `ยืนยันการโอนผ่านบัญชีธนาคารกสิกรไทย จำนวน ฿${formatThbServer(total)}${paymentSlipFileName ? ' (แนบสลิปแล้ว)' : ''}`,
       },
       {
         label: 'รับข้อมูลเข้าสู่ระบบจัดส่ง',
@@ -1280,6 +1307,278 @@ export async function handleSyncOrderToAdmin(
   const pdfAttachment = extractValidatedPdfAttachment(body, orderId);
   const adminSync = await forwardOrderToAdminSite(targetOrder, pdfAttachment);
   sendJson(res, adminSync.synced ? 200 : 502, { adminSync });
+}
+
+function resolveSafeAdminReceiptEndpoint(orderId: string): URL {
+  const baseOrderUrl = resolveSafeAdminOrderEndpoint();
+  const receiptUrl = new URL(baseOrderUrl.origin);
+  receiptUrl.pathname = '/api/receipt';
+  receiptUrl.searchParams.set('order_code', orderId);
+  return receiptUrl;
+}
+
+function mergeAdminReceiptIntoOrder(
+  baseRecord: StoredOrderRecord,
+  adminRaw: Record<string, unknown>
+): {
+  order: ReturnType<typeof toPublicOrder>;
+  receiptNumber: string;
+  receiptDate?: string;
+  notes?: string;
+} {
+  const candidate =
+    (adminRaw.receipt && typeof adminRaw.receipt === 'object'
+      ? (adminRaw.receipt as Record<string, unknown>)
+      : null) ||
+    (adminRaw.order && typeof adminRaw.order === 'object'
+      ? (adminRaw.order as Record<string, unknown>)
+      : null) ||
+    (adminRaw.data && typeof adminRaw.data === 'object'
+      ? (adminRaw.data as Record<string, unknown>)
+      : null) ||
+    adminRaw;
+
+  const publicBase = toPublicOrder(baseRecord);
+
+  const rawItems = Array.isArray(candidate.items) ? candidate.items : null;
+  const mergedItems = rawItems
+    ? rawItems
+        .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+        .map((it, idx) => {
+          const sku =
+            typeof it.sku === 'string' && it.sku.trim()
+              ? it.sku.trim()
+              : publicBase.items[idx]?.product.id || `item-${idx + 1}`;
+          const existingMatch = publicBase.items.find((p) => p.product.id === sku);
+          const name =
+            typeof it.name === 'string' && it.name.trim()
+              ? it.name.trim().slice(0, 160)
+              : existingMatch?.product.name || 'สินค้า';
+          const category =
+            typeof it.category === 'string' && it.category.trim()
+              ? it.category.trim().slice(0, 80)
+              : existingMatch?.product.categoryLabelTh || '';
+          const qty = Number.isFinite(Number(it.quantity)) ? Math.max(1, Number(it.quantity)) : 1;
+          const unitPrice = Number.isFinite(Number(it.unitPriceTHB ?? it.price))
+            ? Number(it.unitPriceTHB ?? it.price)
+            : existingMatch?.product.price || 0;
+
+          return {
+            product: existingMatch
+              ? { ...existingMatch.product, name, price: unitPrice }
+              : {
+                  id: sku,
+                  name,
+                  brand: '',
+                  category: 'mice-pads' as const,
+                  categoryLabelTh: category,
+                  categoryLabelEn: '',
+                  price: unitPrice,
+                  connectivity: '',
+                  specs: [],
+                  descriptionTh: '',
+                  warranty: '',
+                  boxContents: '',
+                  image: '',
+                },
+            quantity: qty,
+          };
+        })
+    : publicBase.items;
+
+  const paymentStatus: 'paid' | 'cancelled' =
+    candidate.paymentStatus === 'cancelled' || candidate.status === 'cancelled'
+      ? 'cancelled'
+      : publicBase.paymentStatus;
+
+  const mergedOrder: ReturnType<typeof toPublicOrder> = {
+    ...publicBase,
+    customerName:
+      typeof candidate.customerName === 'string' && candidate.customerName.trim()
+        ? candidate.customerName.trim().slice(0, 120)
+        : publicBase.customerName,
+    customerPhone:
+      typeof candidate.customerPhone === 'string' && candidate.customerPhone.trim()
+        ? candidate.customerPhone.trim().slice(0, 40)
+        : typeof candidate.customerContact === 'string' && candidate.customerContact.trim()
+          ? candidate.customerContact.trim().slice(0, 40)
+          : publicBase.customerPhone,
+    address:
+      typeof candidate.shippingAddress === 'string' && candidate.shippingAddress.trim()
+        ? candidate.shippingAddress.trim().slice(0, 400)
+        : publicBase.address,
+    items: mergedItems.length > 0 ? mergedItems : publicBase.items,
+    subtotal: Number.isFinite(Number(candidate.subtotalTHB))
+      ? Number(candidate.subtotalTHB)
+      : publicBase.subtotal,
+    bundleDiscount: Number.isFinite(Number(candidate.discountTHB))
+      ? Number(candidate.discountTHB)
+      : publicBase.bundleDiscount,
+    shippingFee: Number.isFinite(Number(candidate.shippingFeeTHB))
+      ? Number(candidate.shippingFeeTHB)
+      : publicBase.shippingFee,
+    total: Number.isFinite(Number(candidate.totalTHB))
+      ? Number(candidate.totalTHB)
+      : publicBase.total,
+    paymentStatus,
+    status: paymentStatus === 'cancelled' ? 'cancelled' : 'confirmed',
+    trackingNumber:
+      typeof candidate.trackingNumber === 'string' && candidate.trackingNumber.trim()
+        ? candidate.trackingNumber.trim().slice(0, 40)
+        : publicBase.trackingNumber,
+    createdAt:
+      typeof candidate.orderDate === 'string' && candidate.orderDate.trim()
+        ? candidate.orderDate.trim().slice(0, 80)
+        : publicBase.createdAt,
+  };
+
+  const receiptNumber =
+    typeof candidate.receiptNumber === 'string' && candidate.receiptNumber.trim()
+      ? candidate.receiptNumber.trim().slice(0, 60)
+      : `RCP-${baseRecord.orderId}`;
+
+  return {
+    order: mergedOrder,
+    receiptNumber,
+    receiptDate:
+      typeof candidate.receiptDate === 'string' && candidate.receiptDate.trim()
+        ? candidate.receiptDate.trim().slice(0, 80)
+        : undefined,
+    notes:
+      typeof candidate.notes === 'string' && candidate.notes.trim()
+        ? candidate.notes.trim().slice(0, 400)
+        : undefined,
+  };
+}
+
+export async function handleGetOrderReceipt(
+  req: ApiRequestLike,
+  res: ServerResponse,
+  rawOrderId: string
+): Promise<void> {
+  if (req.method === 'POST' && !isAllowedMutationOrigin(req)) {
+    sendJson(res, 403, { error: 'ไม่อนุญาตให้ส่งคำขอข้ามโดเมนโดยไม่ได้รับอนุญาต' });
+    return;
+  }
+
+  const { deviceId } = getOrIssueDeviceId(req, res);
+  const clientIp = extractClientIp(req);
+  const orderId = String(rawOrderId || '');
+  if (!/^GP-\d{6}$/.test(orderId)) {
+    sendJson(res, 400, { error: 'รูปแบบหมายเลขคำสั่งซื้อไม่ถูกต้อง' });
+    return;
+  }
+
+  const allOrders = readOrdersFromDisk();
+  let targetOrder = allOrders.find(
+    (order) =>
+      order.orderId === orderId &&
+      order.ownerIp === clientIp &&
+      order.ownerDeviceId === deviceId
+  );
+
+  if (!targetOrder && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const fallbackOrder =
+      body && body.order && typeof body.order === 'object'
+        ? (body.order as Record<string, unknown>)
+        : null;
+    targetOrder = reconstructEphemeralOrder(fallbackOrder, orderId, clientIp, deviceId) || undefined;
+  }
+
+  if (!targetOrder) {
+    sendJson(res, 404, { error: 'ไม่พบคำสั่งซื้อสำหรับเครื่องและ IP นี้' });
+    return;
+  }
+
+  const { configured } = getAdminBridgeSecrets();
+  const receiptEndpoint = resolveSafeAdminReceiptEndpoint(orderId);
+  const ordersEndpoint = resolveSafeAdminOrderEndpoint();
+
+  if (configured) {
+    // 1. Primary lookup: https://admingpt-swart.vercel.app/api/receipt?order_code=GP-XXXXXX
+    try {
+      const receiptRes = await fetch(receiptEndpoint.toString(), {
+        method: 'GET',
+        headers: buildAdminBridgeHeaders(),
+        signal: AbortSignal.timeout(6000),
+      });
+
+      if (receiptRes.ok) {
+        const contentType = (receiptRes.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('application/pdf')) {
+          const pdfBuf = Buffer.from(await receiptRes.arrayBuffer());
+          const pdfBase64 = pdfBuf.toString('base64');
+          if (pdfBase64.startsWith('JVBERi0') && pdfBase64.length <= 5_000_000) {
+            sendJson(res, 200, {
+              source: 'admin-receipt-api',
+              sourceLabel: 'ดึงไฟล์ใบเสร็จรับเงินจาก admingpt-swart.vercel.app',
+              receiptNumber: `RCP-${orderId}`,
+              order: toPublicOrder(targetOrder),
+              adminPdfBase64: pdfBase64,
+              adminPdfFileName: `GEARPRO-Receipt-RCP-${orderId}.pdf`,
+            });
+            return;
+          }
+        } else if (contentType.includes('application/json')) {
+          const json = (await receiptRes.json()) as Record<string, unknown>;
+          const merged = mergeAdminReceiptIntoOrder(targetOrder, json);
+          sendJson(res, 200, {
+            source: 'admin-receipt-api',
+            sourceLabel: 'ดึงข้อมูลใบเสร็จจาก admingpt-swart.vercel.app (/api/receipt)',
+            ...merged,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to /api/orders lookup below
+    }
+
+    // 2. Fallback lookup against live admin orders list: GET https://admingpt-swart.vercel.app/api/orders
+    try {
+      const listRes = await fetch(ordersEndpoint.toString(), {
+        method: 'GET',
+        headers: buildAdminBridgeHeaders(),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (listRes.ok) {
+        const listJson = (await listRes.json()) as { orders?: unknown[] } | unknown[];
+        const adminList = Array.isArray(listJson)
+          ? listJson
+          : Array.isArray((listJson as { orders?: unknown[] })?.orders)
+            ? (listJson as { orders: unknown[] }).orders
+            : [];
+        const matched = adminList.find((entry): entry is Record<string, unknown> => {
+          if (!entry || typeof entry !== 'object') return false;
+          const rec = entry as Record<string, unknown>;
+          return (
+            rec.id === orderId ||
+            rec.order_code === orderId ||
+            rec.receiptNumber === `RCP-${orderId}`
+          );
+        });
+        if (matched) {
+          const merged = mergeAdminReceiptIntoOrder(targetOrder, matched);
+          sendJson(res, 200, {
+            source: 'admin-orders-api',
+            sourceLabel: 'ดึงข้อมูลใบเสร็จจากเว็บแอดมิน (admingpt-swart.vercel.app)',
+            ...merged,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to verified local store order below
+    }
+  }
+
+  sendJson(res, 200, {
+    source: 'store-order',
+    sourceLabel: 'ข้อมูลใบเสร็จรับเงินจากคำสั่งซื้อหน้าร้าน',
+    receiptNumber: `RCP-${orderId}`,
+    order: toPublicOrder(targetOrder),
+  });
 }
 
 export function handleGetAdminOrders(req: ApiRequestLike, res: ServerResponse): void {

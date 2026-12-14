@@ -8,6 +8,7 @@ import {
   handleCreateOrder,
   handleGetAdminOrders,
   handleGetBridgeStatus,
+  handleGetOrderReceipt,
   handleGetOrders,
   handleSyncOrderToAdmin,
 } from './api/_lib/ordersCore.ts';
@@ -33,6 +34,22 @@ async function startServer() {
 
   app.post('/api/orders', (req, res) => {
     void handleCreateOrder(req as unknown as ApiRequestLike, res);
+  });
+
+  app.get('/api/orders/:orderId/receipt', (req, res) => {
+    void handleGetOrderReceipt(
+      req as unknown as ApiRequestLike,
+      res,
+      String(req.params.orderId || '')
+    );
+  });
+
+  app.post('/api/orders/:orderId/receipt', (req, res) => {
+    void handleGetOrderReceipt(
+      req as unknown as ApiRequestLike,
+      res,
+      String(req.params.orderId || '')
+    );
   });
 
   app.post('/api/orders/:orderId/sync-admin', (req, res) => {
