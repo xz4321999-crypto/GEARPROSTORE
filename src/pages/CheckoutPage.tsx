@@ -8,6 +8,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eye,
   Gift,
   ImagePlus,
   Loader2,
@@ -41,6 +42,7 @@ import {
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
 import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
+import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
 import {
   downloadReceiptPdfBlob,
   GeneratedReceiptPdf,
@@ -214,6 +216,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [formError, setFormError] = useState('');
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [previewReceiptOpen, setPreviewReceiptOpen] = useState(false);
   const [draftCancelledNotice, setDraftCancelledNotice] = useState<string | null>(null);
   const [generatedPdf, setGeneratedPdf] = useState<GeneratedReceiptPdf | null>(null);
   const [pdfGenerating, setPdfGenerating] = useState(false);
@@ -606,32 +609,44 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
-            <button
-              type="button"
-              disabled={pdfGenerating}
-              onClick={async () => {
-                if (generatedPdf) {
-                  downloadReceiptPdfBlob(generatedPdf.blob, generatedPdf.fileName);
-                  return;
-                }
-                if (!pdfDocRef.current) return;
-                setPdfGenerating(true);
-                try {
-                  const pdf = await generateReceiptPdfFromElement(
-                    pdfDocRef.current,
-                    `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
-                  );
-                  setGeneratedPdf(pdf);
-                  downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
-                } finally {
-                  setPdfGenerating(false);
-                }
-              }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-6 py-2.5 text-sm font-bold text-[#0B192C] shadow-[0_0_20px_rgba(214,180,90,0.28)] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-65"
-            >
-              <Download className="h-4 w-4" />
-              <span>{pdfGenerating ? 'กำลังสร้างใบเสร็จ...' : 'ดาวน์โหลดใบเสร็จ'}</span>
-            </button>
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pdfGenerating}
+                onClick={async () => {
+                  if (generatedPdf) {
+                    downloadReceiptPdfBlob(generatedPdf.blob, generatedPdf.fileName);
+                    return;
+                  }
+                  if (!pdfDocRef.current) return;
+                  setPdfGenerating(true);
+                  try {
+                    const pdf = await generateReceiptPdfFromElement(
+                      pdfDocRef.current,
+                      `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
+                    );
+                    setGeneratedPdf(pdf);
+                    downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
+                  } finally {
+                    setPdfGenerating(false);
+                  }
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-6 py-2.5 text-sm font-bold text-[#0B192C] shadow-[0_0_20px_rgba(214,180,90,0.28)] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-65"
+              >
+                <Download className="h-4 w-4" />
+                <span>{pdfGenerating ? 'กำลังสร้างใบเสร็จ...' : 'ดาวน์โหลดใบเสร็จ'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPreviewReceiptOpen(true)}
+                aria-label="ดูใบเสร็จรับเงินโดยไม่ต้องดาวน์โหลด"
+                title="ดูใบเสร็จรับเงิน"
+                className="inline-flex h-[44px] w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#00E5FF]/65 bg-[#0B192C] text-[#00E5FF] transition-all hover:border-[#00E5FF] hover:bg-[#00E5FF]/15 hover:text-white"
+              >
+                <Eye className="h-5 w-5" />
+              </button>
+            </div>
 
             {!isCancelled && (
               <button
@@ -684,6 +699,10 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
         </div>
 
+        <ReceiptPreviewModal
+          order={previewReceiptOpen ? receipt : null}
+          onClose={() => setPreviewReceiptOpen(false)}
+        />
         <CancelOrderModal
           isOpen={cancelModalOpen}
           mode="confirmed"

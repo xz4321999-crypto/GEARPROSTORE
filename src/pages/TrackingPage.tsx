@@ -5,6 +5,7 @@ import {
   Clock,
   Copy,
   Download,
+  Eye,
   History,
   MapPin,
   Package,
@@ -28,6 +29,7 @@ import { formatThb } from '../utils/promotions';
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
 import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
+import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
 import { downloadReceiptPdfBlob, generateReceiptPdfFromElement } from '../utils/receiptPdf';
 
 interface TrackingPageProps {
@@ -99,6 +101,7 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   const [cancelTargetOrder, setCancelTargetOrder] = useState<OrderReceipt | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pdfRenderOrder, setPdfRenderOrder] = useState<OrderReceipt | null>(null);
+  const [previewOrder, setPreviewOrder] = useState<OrderReceipt | null>(null);
   const [downloadingPdfOrderId, setDownloadingPdfOrderId] = useState<string | null>(null);
   const trackingPdfRef = useRef<HTMLDivElement>(null);
 
@@ -530,21 +533,33 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Header Right Controls: Download Receipt PDF + Tracking Number Box */}
+                  {/* Header Right Controls: Download Receipt PDF + Eye Preview + Tracking Number Box */}
                   <div className="flex flex-wrap items-center gap-3 lg:justify-end">
-                    <button
-                      type="button"
-                      disabled={downloadingPdfOrderId === order.orderId}
-                      onClick={() => void handleDownloadOrderPdf(order)}
-                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-4 py-2 text-xs font-bold text-[#0B192C] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-65"
-                    >
-                      <Download className="h-4 w-4 shrink-0" />
-                      <span>
-                        {downloadingPdfOrderId === order.orderId
-                          ? 'กำลังสร้างใบเสร็จ...'
-                          : 'ดาวน์โหลดใบเสร็จ'}
-                      </span>
-                    </button>
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={downloadingPdfOrderId === order.orderId}
+                        onClick={() => void handleDownloadOrderPdf(order)}
+                        className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-4 py-2 text-xs font-bold text-[#0B192C] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-65"
+                      >
+                        <Download className="h-4 w-4 shrink-0" />
+                        <span>
+                          {downloadingPdfOrderId === order.orderId
+                            ? 'กำลังสร้างใบเสร็จ...'
+                            : 'ดาวน์โหลดใบเสร็จ'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPreviewOrder(order)}
+                        aria-label={`ดูใบเสร็จรับเงินคำสั่งซื้อ ${order.orderId} โดยไม่ต้องดาวน์โหลด`}
+                        title="ดูใบเสร็จรับเงิน"
+                        className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#00E5FF]/65 bg-[#0B192C] text-[#00E5FF] transition-all hover:border-[#00E5FF] hover:bg-[#00E5FF]/15 hover:text-white"
+                      >
+                        <Eye className="h-4 w-4" />
+                      </button>
+                    </div>
 
                     <div className="flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-[#0B192C] px-4 py-2.5 lg:justify-end">
                       <div>
@@ -784,6 +799,11 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
           <ReceiptPdfDocument ref={trackingPdfRef} order={pdfRenderOrder} />
         </div>
       )}
+
+      <ReceiptPreviewModal
+        order={previewOrder}
+        onClose={() => setPreviewOrder(null)}
+      />
 
       {cancelTargetOrder && (
         <CancelOrderModal
