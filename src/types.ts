@@ -138,6 +138,7 @@ export interface OrderReceipt {
   trackingNumber: string;
   statusHistory: OrderTimelineEntry[];
   cancelledAt?: string;
+  cancelledAtMs?: number;
   cancelReason?: string;
   adminSync?: AdminSyncStatus;
 }

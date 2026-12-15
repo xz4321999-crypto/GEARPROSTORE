@@ -224,6 +224,58 @@ export default function App() {
     }
   }, [activePage, fetchOrders]);
 
+  useEffect(() => {
+    const CANCELLED_RETENTION_MS = 10_000;
+    const now = Date.now();
+    const cancelledOrders = orders.filter(
+      (o) => o.status === 'cancelled' || o.shippingStage === 'cancelled'
+    );
+    if (cancelledOrders.length === 0) return;
+
+    const hasExpired = cancelledOrders.some(
+      (o) => typeof o.cancelledAtMs !== 'number' || now - o.cancelledAtMs >= CANCELLED_RETENTION_MS
+    );
+    if (hasExpired) {
+      setOrders((prev) => {
+        const currentNow = Date.now();
+        const next = prev.filter((o) => {
+          const isCancelled = o.status === 'cancelled' || o.shippingStage === 'cancelled';
+          if (!isCancelled) return true;
+          return typeof o.cancelledAtMs === 'number' && currentNow - o.cancelledAtMs < CANCELLED_RETENTION_MS;
+        });
+        if (isEphemeralRef.current && ipMaskedRef.current) {
+          writeEphemeralOrderCache(ipMaskedRef.current, next);
+        }
+        return next;
+      });
+      return;
+    }
+
+    const nextExpiryMs = cancelledOrders.reduce((minWait, o) => {
+      const remaining = Math.max(50, (o.cancelledAtMs as number) + CANCELLED_RETENTION_MS - now);
+      return Math.min(minWait, remaining);
+    }, CANCELLED_RETENTION_MS);
+
+    const timer = window.setTimeout(() => {
+      setOrders((prev) => {
+        const currentNow = Date.now();
+        const next = prev.filter((o) => {
+          const isCancelled = o.status === 'cancelled' || o.shippingStage === 'cancelled';
+          if (!isCancelled) return true;
+          return typeof o.cancelledAtMs === 'number' && currentNow - o.cancelledAtMs < CANCELLED_RETENTION_MS;
+        });
+        if (isEphemeralRef.current && ipMaskedRef.current) {
+          writeEphemeralOrderCache(ipMaskedRef.current, next);
+        }
+        return next;
+      });
+    }, nextExpiryMs);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [orders]);
+
   const handleToggleMusic = useCallback(() => {
     if (isMusicPlaying) {
       musicPlayerRef.current?.pause();
@@ -505,7 +557,11 @@ export default function App() {
           `ไม่สามารถยกเลิกคำสั่งซื้อได้ (เซิร์ฟเวอร์ตอบกลับสถานะ ${response.status})`
       );
     }
-    const updated = data.order;
+    const updated: OrderReceipt = {
+      ...data.order,
+      cancelledAtMs:
+        typeof data.order.cancelledAtMs === 'number' ? data.order.cancelledAtMs : Date.now(),
+    };
     setOrders((prev) => {
       const next = prev.map((order) => (order.orderId === orderId ? updated : order));
       if (isEphemeralRef.current && ipMaskedRef.current) {

@@ -218,6 +218,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [previewReceiptOpen, setPreviewReceiptOpen] = useState(false);
   const [draftCancelledNotice, setDraftCancelledNotice] = useState<string | null>(null);
+  const [cancelNowMs, setCancelNowMs] = useState<number>(() => Date.now());
   const [generatedPdf, setGeneratedPdf] = useState<GeneratedReceiptPdf | null>(null);
   const [pdfGenerating, setPdfGenerating] = useState(false);
   const pdfDocRef = useRef<HTMLDivElement>(null);
@@ -300,6 +301,37 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       window.clearTimeout(timer);
     };
   }, [receipt, onRetryAdminSync]);
+
+  useEffect(() => {
+    if (!receipt || (receipt.status !== 'cancelled' && receipt.shippingStage !== 'cancelled')) {
+      return;
+    }
+    const cancelledAtMs =
+      typeof receipt.cancelledAtMs === 'number' ? receipt.cancelledAtMs : Date.now();
+    setCancelNowMs(Date.now());
+    const remainingMs = Math.max(50, cancelledAtMs + 10_000 - Date.now());
+    const tick = window.setInterval(() => {
+      setCancelNowMs(Date.now());
+    }, 1000);
+    const clearTimer = window.setTimeout(() => {
+      autoSyncedPdfOrderRef.current = null;
+      setPreviewReceiptOpen(false);
+      setReceipt(null);
+    }, remainingMs);
+
+    return () => {
+      window.clearInterval(tick);
+      window.clearTimeout(clearTimer);
+    };
+  }, [receipt]);
+
+  useEffect(() => {
+    if (!draftCancelledNotice) return;
+    const timer = window.setTimeout(() => {
+      setDraftCancelledNotice(null);
+    }, 10_000);
+    return () => window.clearTimeout(timer);
+  }, [draftCancelledNotice]);
 
   const handleCopyAccount = () => {
     navigator.clipboard?.writeText(STORE_CONTACT.bankAccountNumber);
@@ -422,13 +454,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         if (restoreToCart) {
           receipt.items.forEach((item) => onAddToCart(item.product, item.quantity));
         }
-        const cancelledAt = new Date().toLocaleString('th-TH');
+        const nowMs = Date.now();
+        const cancelledAt = new Date(nowMs).toLocaleString('th-TH');
         setReceipt({
           ...receipt,
           status: 'cancelled',
           paymentStatus: 'cancelled',
           shippingStage: 'cancelled',
           cancelledAt,
+          cancelledAtMs: nowMs,
           cancelReason: reason,
         });
       } catch (err) {
@@ -503,6 +537,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   เหตุผลในการยกเลิก: <span className="text-white">{receipt.cancelReason}</span>
                 </p>
               )}
+              <p className="mt-1.5 text-xs text-[#FCA5A5]">
+                รายการนี้จะหายไปอัตโนมัติในอีก{' '}
+                <span className="font-mono-num font-bold text-white">
+                  {typeof receipt.cancelledAtMs === 'number'
+                    ? Math.max(1, Math.ceil((receipt.cancelledAtMs + 10_000 - cancelNowMs) / 1000))
+                    : 10}
+                </span>{' '}
+                วินาที
+              </p>
             </div>
           )}
 

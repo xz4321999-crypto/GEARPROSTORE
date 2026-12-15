@@ -57,6 +57,7 @@ export interface StoredOrderRecord {
   trackingNumber: string;
   statusHistory: OrderTimelineEntry[];
   cancelledAt?: string;
+  cancelledAtMs?: number;
   cancelReason?: string;
   ownerIp: string;
   ownerDeviceId: string;
@@ -78,8 +79,22 @@ const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
 const RECEIPTS_DIR = path.resolve(DATA_DIR, 'receipts');
 const SECRET_FILE = path.join(DATA_DIR, '.device-secret');
 const DEFAULT_ADMIN_ORDER_API_URL = 'https://admingpt-swart.vercel.app/api/orders';
+const CANCELLED_ORDER_RETENTION_MS = 10_000;
 
 export const IS_EPHEMERAL_STORAGE = IS_VERCEL;
+
+function pruneExpiredCancelledOrders(
+  orders: StoredOrderRecord[],
+  nowMs = Date.now()
+): { orders: StoredOrderRecord[]; changed: boolean } {
+  const kept = orders.filter((order) => {
+    const isCancelled = order.status === 'cancelled' || order.shippingStage === 'cancelled';
+    if (!isCancelled) return true;
+    if (typeof order.cancelledAtMs !== 'number') return false;
+    return nowMs - order.cancelledAtMs < CANCELLED_ORDER_RETENTION_MS;
+  });
+  return { orders: kept, changed: kept.length !== orders.length };
+}
 
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -825,8 +840,12 @@ function timingSafeSecretEquals(provided: string, expected: string): boolean {
 export function handleGetOrders(req: ApiRequestLike, res: ServerResponse): void {
   const { deviceId, signedToken } = getOrIssueDeviceId(req, res);
   const clientIp = extractClientIp(req);
-  const allOrders = readOrdersFromDisk();
-  const scopedOrders = allOrders
+  const rawOrders = readOrdersFromDisk();
+  const { orders: activeOrders, changed } = pruneExpiredCancelledOrders(rawOrders);
+  if (changed) {
+    writeOrdersToDisk(activeOrders);
+  }
+  const scopedOrders = activeOrders
     .filter((order) => order.ownerDeviceId === deviceId)
     .map(toPublicOrder);
 
@@ -1363,11 +1382,13 @@ export async function handleCancelOrder(
     sendJson(res, 400, { error: 'คำสั่งซื้อนี้ถูกยกเลิกไปแล้ว' });
     return;
   }
-  const cancelledAt = new Date().toLocaleString('th-TH');
+  const nowMs = Date.now();
+  const cancelledAt = new Date(nowMs).toLocaleString('th-TH');
   order.status = 'cancelled';
   order.paymentStatus = 'cancelled';
   order.shippingStage = 'cancelled';
   order.cancelledAt = cancelledAt;
+  order.cancelledAtMs = nowMs;
   order.cancelReason = reason;
   order.statusHistory.push({
     label: 'ยกเลิกคำสั่งซื้อ',
@@ -1376,7 +1397,23 @@ export async function handleCancelOrder(
   });
 
   allOrders[index] = order;
-  writeOrdersToDisk(allOrders);
+  const { orders: pruned } = pruneExpiredCancelledOrders(allOrders, nowMs);
+  writeOrdersToDisk(pruned);
+
+  const cleanupTimer = setTimeout(() => {
+    try {
+      const current = readOrdersFromDisk();
+      const { orders: nextOrders, changed } = pruneExpiredCancelledOrders(current);
+      if (changed) {
+        writeOrdersToDisk(nextOrders);
+      }
+    } catch {
+      // Non-blocking cleanup
+    }
+  }, CANCELLED_ORDER_RETENTION_MS + 250);
+  if (typeof cleanupTimer.unref === 'function') {
+    cleanupTimer.unref();
+  }
 
   await forwardCancellationToAdminSite(orderId);
 

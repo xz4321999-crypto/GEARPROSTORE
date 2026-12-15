@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -103,7 +103,22 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   const [pdfRenderOrder, setPdfRenderOrder] = useState<OrderReceipt | null>(null);
   const [previewOrder, setPreviewOrder] = useState<OrderReceipt | null>(null);
   const [downloadingPdfOrderId, setDownloadingPdfOrderId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const trackingPdfRef = useRef<HTMLDivElement>(null);
+
+  const hasCancelledOrders = useMemo(
+    () => orders.some((o) => o.status === 'cancelled' || o.shippingStage === 'cancelled'),
+    [orders]
+  );
+
+  useEffect(() => {
+    if (!hasCancelledOrders) return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [hasCancelledOrders]);
 
   const handleDownloadOrderPdf = async (order: OrderReceipt) => {
     setActionError(null);
@@ -627,8 +642,19 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                   </div>
                 ) : (
                   <div className="mt-6 rounded-lg border border-[#EF4444]/45 bg-[#450A0A]/40 p-4 text-sm text-[#FECACA]">
-                    คำสั่งซื้อถูกยกเลิกเมื่อ <span className="font-mono-num">{order.cancelledAt}</span>
-                    {order.cancelReason ? ` · เหตุผล: ${order.cancelReason}` : ''}
+                    <p>
+                      คำสั่งซื้อถูกยกเลิกเมื่อ <span className="font-mono-num">{order.cancelledAt}</span>
+                      {order.cancelReason ? ` · เหตุผล: ${order.cancelReason}` : ''}
+                    </p>
+                    <p className="mt-1 text-xs text-[#FCA5A5]">
+                      รายการนี้จะหายไปอัตโนมัติในอีก{' '}
+                      <span className="font-mono-num font-bold text-white">
+                        {typeof order.cancelledAtMs === 'number'
+                          ? Math.max(1, Math.ceil((order.cancelledAtMs + 10_000 - nowMs) / 1000))
+                          : 10}
+                      </span>{' '}
+                      วินาที
+                    </p>
                   </div>
                 )}
 
