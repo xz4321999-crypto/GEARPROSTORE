@@ -44,6 +44,23 @@ import { SevenGroupId } from './utils/productTypes';
 
 const CART_STORAGE_KEY = 'gear_pro_store_cart_v1';
 const EPHEMERAL_ORDERS_STORAGE_KEY = 'gear_pro_ephemeral_history_v2';
+const DEVICE_TOKEN_STORAGE_KEY = 'gear_pro_device_token_v1';
+
+function readStoredDeviceToken(): string | null {
+  try {
+    return localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDeviceToken(token: string): void {
+  try {
+    localStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, token);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface ScopedEphemeralCache {
   clientIpMasked: string;
@@ -100,7 +117,7 @@ export default function App() {
   const [toasts, setToasts] = useState<CartToastItem[]>([]);
   const toastTimersRef = useRef<Record<string, number>>({});
   const musicPlayerRef = useRef<YouTubeMusicPlayerHandle>(null);
-  const deviceTokenRef = useRef<string | null>(null);
+  const deviceTokenRef = useRef<string | null>(readStoredDeviceToken());
   const isEphemeralRef = useRef<boolean>(false);
   const ipMaskedRef = useRef<string | null>(null);
 
@@ -145,6 +162,7 @@ export default function App() {
       if (!data) return;
       if (typeof data.deviceToken === 'string') {
         deviceTokenRef.current = data.deviceToken;
+        writeStoredDeviceToken(data.deviceToken);
       }
       const resolvedIp = typeof data.clientIpMasked === 'string' ? data.clientIpMasked : null;
       if (resolvedIp) {
@@ -403,6 +421,7 @@ export default function App() {
 
     if (typeof data.deviceToken === 'string') {
       deviceTokenRef.current = data.deviceToken;
+      writeStoredDeviceToken(data.deviceToken);
     }
     const resolvedIp =
       typeof data.clientIpMasked === 'string' ? data.clientIpMasked : ipMaskedRef.current;
@@ -629,7 +648,6 @@ export default function App() {
             highlightedOrderId={highlightedOrderId}
             onAdvanceShippingStage={handleAdvanceShippingStage}
             onCancelOrder={handleCancelOrder}
-            onRetryAdminSync={handleRetryAdminSync}
             onReorderItems={(items) => {
               handleAddItemsToCart(items);
             }}

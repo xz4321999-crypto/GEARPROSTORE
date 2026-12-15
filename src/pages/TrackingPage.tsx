@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -10,7 +9,6 @@ import {
   MapPin,
   Package,
   PackageCheck,
-  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -20,7 +18,6 @@ import {
 } from 'lucide-react';
 import { STORE_ASSETS, STORE_CONTACT } from '../data/catalog';
 import {
-  AdminSyncStatus,
   CartItem,
   OrderReceipt,
   PageId,
@@ -40,10 +37,6 @@ interface TrackingPageProps {
   highlightedOrderId: string | null;
   onAdvanceShippingStage?: (orderId: string) => Promise<void> | void;
   onCancelOrder: (orderId: string, reason: string) => Promise<void> | void;
-  onRetryAdminSync?: (
-    order: OrderReceipt,
-    pdfAttachment?: { base64: string; fileName: string }
-  ) => Promise<AdminSyncStatus>;
   onReorderItems?: (items: CartItem[]) => void;
   onNavigate: (page: PageId) => void;
 }
@@ -98,7 +91,6 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   clientIpMasked = null,
   highlightedOrderId,
   onCancelOrder,
-  onRetryAdminSync,
   onReorderItems,
   onNavigate,
 }) => {
@@ -106,8 +98,6 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [cancelTargetOrder, setCancelTargetOrder] = useState<OrderReceipt | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
-  const [retryResults, setRetryResults] = useState<Record<string, AdminSyncStatus>>({});
   const [pdfRenderOrder, setPdfRenderOrder] = useState<OrderReceipt | null>(null);
   const [downloadingPdfOrderId, setDownloadingPdfOrderId] = useState<string | null>(null);
   const trackingPdfRef = useRef<HTMLDivElement>(null);
@@ -627,88 +617,20 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                   </div>
                 )}
 
-                {/* Expected Dispatch Schedule + Admin Sync Indicator */}
-                {!isCancelled && (() => {
-                  const effectiveSync = retryResults[order.orderId] || order.adminSync;
-                  return (
-                    <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
-                      <div className="flex items-start gap-3 rounded-lg border border-[#00E5FF]/40 bg-[#0B192C] p-4 text-xs lg:col-span-7">
-                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#00E5FF]" />
-                        <div>
-                          <p className="font-bold text-[#00E5FF]">
-                            กำหนดการรอจัดส่ง (รอส่งเมื่อไหร่)
-                          </p>
-                          <p className="mt-1 leading-relaxed text-white">
-                            {getExpectedDispatchSchedule(order)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div
-                        className={`flex flex-col justify-between gap-2 rounded-lg border p-4 text-xs lg:col-span-5 ${
-                          effectiveSync?.synced
-                            ? 'border-[#10B981]/50 bg-[#064E3B]/35 text-[#A7F3D0]'
-                            : 'border-[#F59E0B]/60 bg-[#451A03]/40 text-[#FDE68A]'
-                        }`}
-                      >
-                        {effectiveSync?.synced ? (
-                          <div className="flex items-start gap-2">
-                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#34D399]" />
-                            <div>
-                              <p className="font-bold text-white">
-                                ส่งข้อมูลเข้าเว็บแอดมินแล้ว
-                              </p>
-                              <p className="mt-0.5 text-[11px] text-[#A7F3D0]">
-                                admingpt-swart.vercel.app
-                                {effectiveSync.syncedAt ? ` · ${effectiveSync.syncedAt}` : ''}
-                              </p>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-start gap-2">
-                              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FBBF24]" />
-                              <div>
-                                <p className="font-bold text-white">
-                                  {effectiveSync
-                                    ? 'ยังส่งเข้าเว็บแอดมินไม่สำเร็จ'
-                                    : 'รอซิงค์เข้าเว็บแอดมิน'}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-[#FDE68A]">
-                                  {effectiveSync?.error || 'กดปุ่มเพื่อส่งข้อมูลเข้า admingpt-swart.vercel.app'}
-                                </p>
-                              </div>
-                            </div>
-                            {onRetryAdminSync && (
-                              <button
-                                type="button"
-                                disabled={retryingOrderId === order.orderId}
-                                onClick={async () => {
-                                  setRetryingOrderId(order.orderId);
-                                  try {
-                                    const res = await onRetryAdminSync(order);
-                                    setRetryResults((prev) => ({
-                                      ...prev,
-                                      [order.orderId]: res,
-                                    }));
-                                  } finally {
-                                    setRetryingOrderId(null);
-                                  }
-                                }}
-                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[#FBBF24] bg-[#78350F]/75 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#92400E] disabled:opacity-60"
-                              >
-                                <RefreshCw
-                                  className={`h-3 w-3 ${retryingOrderId === order.orderId ? 'animate-spin' : ''}`}
-                                />
-                                <span>ส่งข้อมูล</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                {/* Expected Dispatch Schedule */}
+                {!isCancelled && (
+                  <div className="mt-4 flex items-start gap-3 rounded-lg border border-[#00E5FF]/40 bg-[#0B192C] p-4 text-xs">
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#00E5FF]" />
+                    <div>
+                      <p className="font-bold text-[#00E5FF]">
+                        กำหนดการรอจัดส่ง (รอส่งเมื่อไหร่)
+                      </p>
+                      <p className="mt-1 leading-relaxed text-white">
+                        {getExpectedDispatchSchedule(order)}
+                      </p>
                     </div>
-                  );
-                })()}
+                  </div>
+                )}
 
                 {/* Entered Customer Info + Ordered Items */}
                 <div className="mt-6 grid grid-cols-1 gap-6 border-t border-white/10 pt-6 lg:grid-cols-12">

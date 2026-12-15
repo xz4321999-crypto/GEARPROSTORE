@@ -119,6 +119,18 @@ function loadOrCreateSigningSecret(): string {
   if (process.env.DEVICE_COOKIE_SECRET && process.env.DEVICE_COOKIE_SECRET.trim().length >= 16) {
     return process.env.DEVICE_COOKIE_SECRET.trim();
   }
+  if (IS_VERCEL) {
+    const seed =
+      process.env.ADMIN_CONNECTION_KEY?.trim() ||
+      process.env.ADMIN_WEBHOOK_SECRET?.trim() ||
+      process.env.VERCEL_PROJECT_ID?.trim();
+    if (seed) {
+      return crypto
+        .createHmac('sha256', seed)
+        .update('gearpro-device-cookie-signing-v1')
+        .digest('hex');
+    }
+  }
   try {
     ensureDataDir();
     if (fs.existsSync(SECRET_FILE)) {
@@ -514,6 +526,19 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     noteParts.push(`เหตุผลยกเลิก: ${record.cancelReason}`);
   }
 
+  const orderStatusText =
+    record.status === 'cancelled' || record.shippingStage === 'cancelled'
+      ? 'ยกเลิกคำสั่งซื้อแล้ว'
+      : record.shippingStage === 'delivered'
+        ? record.deliveryMethod === 'pickup'
+          ? 'รับสินค้าเรียบร้อยแล้ว'
+          : 'จัดส่งสำเร็จแล้ว'
+        : record.shippingStage === 'shipped'
+          ? record.deliveryMethod === 'pickup'
+            ? 'สินค้าพร้อมรับหน้าร้าน'
+            : 'ส่งมอบขนส่งแล้ว'
+          : 'รอจัดส่งสินค้า';
+
   return {
     id: record.orderId,
     order_code: record.orderId,
@@ -530,13 +555,19 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
         ? 'รับสินค้าที่หน้าร้าน (วิทยาลัยอาชีวศึกษาเอเซีย · ตัดรอบ 15:00 น.)'
         : 'จัดส่งพัสดุ (Flash / Kerry · ตัดรอบ 15:00 น.)',
     expectedDispatchText,
+    orderStatusText,
     paymentMethod:
       record.paymentMethod === 'promptpay'
         ? 'PromptPay QR'
         : 'โอนผ่านธนาคารกสิกรไทย',
     paymentStatus: record.paymentStatus,
     ...(record.paymentSlipFileName ? { paymentSlipFileName: record.paymentSlipFileName } : {}),
-    ...(record.paymentSlipDataUrl ? { paymentSlipDataUrl: record.paymentSlipDataUrl } : {}),
+    ...(record.paymentSlipDataUrl
+      ? {
+          paymentSlipDataUrl: record.paymentSlipDataUrl,
+          slipUrl: record.paymentSlipDataUrl,
+        }
+      : {}),
     items: record.items.map((item) => ({
       sku: item.product.id,
       name: item.product.name,
@@ -552,6 +583,7 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     totalAmount: record.total,
     freeGiftName: record.freeGiftName,
     notes: noteParts.join(' · '),
+    trackingCode: record.trackingNumber,
     trackingNumber: record.trackingNumber,
     shippingStage: record.shippingStage,
     statusHistory: record.statusHistory,
@@ -656,7 +688,7 @@ async function forwardOrderToAdminSite(
         response.status === 422 ||
         response.status >= 500)
     ) {
-      const { paymentSlipDataUrl: _slip, ...compactPayload } = basePayload;
+      const { paymentSlipDataUrl: _slip, slipUrl: _slipUrl, ...compactPayload } = basePayload;
       response = await fetch(endpoint.toString(), {
         method: 'POST',
         headers: buildAdminBridgeHeaders(),
@@ -747,7 +779,7 @@ export function handleGetOrders(req: ApiRequestLike, res: ServerResponse): void 
   const clientIp = extractClientIp(req);
   const allOrders = readOrdersFromDisk();
   const scopedOrders = allOrders
-    .filter((order) => order.ownerIp === clientIp && order.ownerDeviceId === deviceId)
+    .filter((order) => order.ownerDeviceId === deviceId)
     .map(toPublicOrder);
 
   sendJson(res, 200, {
@@ -1154,10 +1186,7 @@ export async function handleAdvanceOrder(
 
   const allOrders = readOrdersFromDisk();
   let index = allOrders.findIndex(
-    (order) =>
-      order.orderId === orderId &&
-      order.ownerIp === clientIp &&
-      order.ownerDeviceId === deviceId
+    (order) => order.orderId === orderId && order.ownerDeviceId === deviceId
   );
 
   if (index === -1 && IS_EPHEMERAL_STORAGE) {
@@ -1245,10 +1274,7 @@ export async function handleCancelOrder(
 
   const allOrders = readOrdersFromDisk();
   let index = allOrders.findIndex(
-    (order) =>
-      order.orderId === orderId &&
-      order.ownerIp === clientIp &&
-      order.ownerDeviceId === deviceId
+    (order) => order.orderId === orderId && order.ownerDeviceId === deviceId
   );
 
   if (index === -1 && IS_EPHEMERAL_STORAGE) {
@@ -1325,10 +1351,7 @@ export async function handleSyncOrderToAdmin(
   const body = await readJsonBody(req);
   const allOrders = readOrdersFromDisk();
   let targetOrder = allOrders.find(
-    (order) =>
-      order.orderId === orderId &&
-      order.ownerIp === clientIp &&
-      order.ownerDeviceId === deviceId
+    (order) => order.orderId === orderId && order.ownerDeviceId === deviceId
   );
 
   if (!targetOrder && IS_EPHEMERAL_STORAGE) {
@@ -1515,10 +1538,7 @@ export async function handleGetOrderReceipt(
 
   const allOrders = readOrdersFromDisk();
   let targetOrder = allOrders.find(
-    (order) =>
-      order.orderId === orderId &&
-      order.ownerIp === clientIp &&
-      order.ownerDeviceId === deviceId
+    (order) => order.orderId === orderId && order.ownerDeviceId === deviceId
   );
 
   if (!targetOrder && req.method === 'POST') {
