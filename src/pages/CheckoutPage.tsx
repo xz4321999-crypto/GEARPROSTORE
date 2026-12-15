@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
+  AlertCircle,
   CheckCircle2,
   Clock,
   Copy,
@@ -9,6 +10,7 @@ import {
   Download,
   Gift,
   ImagePlus,
+  Loader2,
   MapPin,
   MessageCircle,
   Minus,
@@ -201,6 +203,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [customerNote, setCustomerNote] = useState('');
   const [qrSvgDataUrl, setQrSvgDataUrl] = useState<string>('');
   const [copiedBank, setCopiedBank] = useState(false);
   const [transferConfirmed, setTransferConfirmed] = useState(false);
@@ -334,8 +337,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setPaymentSlipFileName(null);
   };
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOrderRequest = async () => {
     if (isSubmitting) return;
     setFormError('');
 
@@ -367,6 +369,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           deliveryMethod === 'pickup'
             ? STORE_CONTACT.locationTh
             : address.trim(),
+        ...(customerNote.trim() ? { customerNote: customerNote.trim() } : {}),
         paymentMethod,
         transferConfirmed: true,
         paidAt,
@@ -379,6 +382,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
       setReceipt(createdReceipt);
       setDraftCancelledNotice(null);
+      setCustomerNote('');
       setTransferConfirmed(false);
       setTransferConfirmedAt(null);
       setPaymentSlipDataUrl(null);
@@ -388,11 +392,16 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setFormError(
         err instanceof Error
           ? err.message
-          : 'ไม่สามารถบันทึกคำสั่งซื้อได้ กรุณาลองใหม่อีกครั้ง'
+          : 'ไม่สามารถส่งข้อมูลคำสั่งซื้อได้ กรุณาตรวจสอบการเชื่อมต่อและกดลองส่งใหม่อีกครั้ง'
       );
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handlePlaceOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitOrderRequest();
   };
 
   const handleConfirmCancelOrder = async ({
@@ -961,7 +970,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               {deliveryMethod === 'shipping' && (
                 <div>
                   <label htmlFor="cust-address" className="block text-xs font-medium text-[#CBD5E1]">
-                    ที่อยู่จัดส่ง (บ้านเลขที่ ถนน แขวง/ตำบล เขต/อำเภอ จังหวัด รหัสไปรษณีย์) *
+                    ที่อยู่จัดส่ง (บ้านเลขที่ ถนน แขวง/ตำบล เขต/อำเภอ จังหวัด รหัสไปรษีย์) *
                   </label>
                   <textarea
                     id="cust-address"
@@ -974,11 +983,19 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 </div>
               )}
 
-              {formError && (
-                <p role="alert" className="rounded-lg border border-[#D946EF] bg-[#D946EF]/15 px-4 py-2.5 text-xs font-medium text-white">
-                  {formError}
-                </p>
-              )}
+              <div>
+                <label htmlFor="cust-note" className="block text-xs font-medium text-[#CBD5E1]">
+                  หมายเหตุถึงร้านค้า (ไม่บังคับ)
+                </label>
+                <input
+                  id="cust-note"
+                  type="text"
+                  value={customerNote}
+                  onChange={(e) => setCustomerNote(e.target.value)}
+                  placeholder="เช่น ฝากไว้ที่ป้อมยาม / ขอห่อกันกระแทกเพิ่ม"
+                  className="mt-1.5 h-11 w-full rounded-lg border border-[#D6B45A]/40 bg-[#0B192C] px-3.5 text-sm text-white placeholder-[#CBD5E1]/50 focus:border-[#00E5FF] focus:outline-none"
+                />
+              </div>
             </form>
           </section>
         </div>
@@ -1197,6 +1214,30 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             </div>
 
             <div className="mt-3 space-y-2.5">
+              {formError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[#EF4444]/85 bg-[#450A0A]/55 p-3.5 text-xs text-[#FECACA]"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#F87171]" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-white">ไม่สามารถยืนยันคำสั่งซื้อได้</p>
+                      <p className="mt-0.5 leading-relaxed">{formError}</p>
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => void submitOrderRequest()}
+                        className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#F87171]/70 bg-[#7F1D1D]/70 px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#991B1B] disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>ลองส่งคำสั่งซื้อใหม่อีกครั้ง</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <button
                 type="submit"
                 form="checkout-form"
@@ -1207,9 +1248,10 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                     : 'border-[#D6B45A] bg-gradient-to-r from-[#2196F3] to-[#D946EF]'
                 }`}
               >
+                {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>
                   {isSubmitting
-                    ? 'กำลังบันทึกคำสั่งซื้อ...'
+                    ? 'กำลังส่งข้อมูลคำสั่งซื้อ...'
                     : `ยืนยันคำสั่งซื้อ (฿${formatThb(summary.total)})`}
                 </span>
               </button>

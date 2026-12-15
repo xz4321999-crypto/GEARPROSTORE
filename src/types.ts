@@ -121,6 +121,7 @@ export interface OrderReceipt {
   customerPhone: string;
   deliveryMethod: 'shipping' | 'pickup';
   address: string;
+  customerNote?: string;
   paymentMethod: 'promptpay' | 'bank-transfer';
   items: CartItem[];
   subtotal: number;
@@ -146,6 +147,7 @@ export interface CreateOrderPayload {
   customerPhone: string;
   deliveryMethod: 'shipping' | 'pickup';
   address: string;
+  customerNote?: string;
   paymentMethod: 'promptpay' | 'bank-transfer';
   transferConfirmed: boolean;
   paidAt: string;

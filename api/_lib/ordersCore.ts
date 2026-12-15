@@ -40,6 +40,7 @@ export interface StoredOrderRecord {
   customerPhone: string;
   deliveryMethod: 'shipping' | 'pickup';
   address: string;
+  customerNote?: string;
   paymentMethod: 'promptpay' | 'bank-transfer';
   items: OrderItemRecord[];
   subtotal: number;
@@ -438,9 +439,9 @@ function getAdminBridgeSecrets(): {
     'CONNECTION_KEY'
   );
   const webhookSecret = readEnvSecret(
+    'WEBHOOK_SECRET',
     'ADMIN_WEBHOOK_SECRET',
-    'X_WEBHOOK_SECRET',
-    'WEBHOOK_SECRET'
+    'X_WEBHOOK_SECRET'
   );
   return {
     connectionKey,
@@ -499,7 +500,7 @@ function getExpectedDispatchText(record: StoredOrderRecord): string {
 }
 
 export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new Date()) {
-  const orderDate = `${nowDate.toLocaleDateString('th-TH', {
+  const orderDateTh = `${nowDate.toLocaleDateString('th-TH', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -507,6 +508,7 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     hour: '2-digit',
     minute: '2-digit',
   })}`;
+  const orderDateIso = nowDate.toISOString();
   const receiptDate = nowDate.toLocaleDateString('th-TH', {
     day: 'numeric',
     month: 'long',
@@ -519,6 +521,9 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     `กำหนดจัดส่ง: ${expectedDispatchText}`,
     `แจ้งโอนเมื่อ: ${record.paidAt}`,
   ];
+  if (record.customerNote) {
+    noteParts.push(`หมายเหตุลูกค้า: ${record.customerNote}`);
+  }
   if (record.freeGiftName) {
     noteParts.push(`ของแถม: ${record.freeGiftName}`);
   }
@@ -539,12 +544,47 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
             : 'ส่งมอบขนส่งแล้ว'
           : 'รอจัดส่งสินค้า';
 
+  const paymentMethodLabel =
+    record.paymentMethod === 'promptpay'
+      ? 'PromptPay QR'
+      : 'โอนผ่านธนาคารกสิกรไทย';
+
+  const mappedItems = record.items.map((item) => ({
+    productId: item.product.id,
+    productName: item.product.name,
+    variant:
+      item.product.connectivity ||
+      item.product.categoryLabelTh ||
+      item.product.brand ||
+      'มาตรฐาน',
+    price: item.product.price,
+    quantity: item.quantity,
+    subtotal: item.product.price * item.quantity,
+    imageUrl: item.product.image,
+    sku: item.product.id,
+    name: item.product.name,
+    category: item.product.categoryLabelTh || item.product.category,
+    unitPriceTHB: item.product.price,
+  }));
+
   return {
+    orderId: record.orderId,
     id: record.orderId,
     order_code: record.orderId,
     receiptNumber: `RCP-${record.orderId}`,
-    orderDate,
+    orderDate: orderDateIso,
+    orderTimestamp: nowDate.getTime(),
+    orderDateTh,
     receiptDate,
+    sourceStore: 'https://gg-six-sepia.vercel.app/',
+    source: 'gg-six-sepia.vercel.app',
+    sourceHost: getSourceHostLabel(),
+    customer: {
+      fullName: record.customerName,
+      phone: record.customerPhone,
+      address: record.address,
+      note: record.customerNote || '',
+    },
     customerName: record.customerName,
     customerPhone: record.customerPhone,
     customerContact: record.customerPhone,
@@ -556,10 +596,20 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
         : 'จัดส่งพัสดุ (Flash / Kerry · ตัดรอบ 15:00 น.)',
     expectedDispatchText,
     orderStatusText,
-    paymentMethod:
-      record.paymentMethod === 'promptpay'
-        ? 'PromptPay QR'
-        : 'โอนผ่านธนาคารกสิกรไทย',
+    items: mappedItems,
+    summary: {
+      subtotal: record.subtotal,
+      shippingFee: record.shippingFee,
+      discount: record.bundleDiscount,
+      totalAmount: record.total,
+    },
+    payment: {
+      method: paymentMethodLabel,
+      slipUrl: record.paymentSlipDataUrl || null,
+      status: record.paymentStatus,
+      paidAt: record.paidAt,
+    },
+    paymentMethod: paymentMethodLabel,
     paymentStatus: record.paymentStatus,
     ...(record.paymentSlipFileName ? { paymentSlipFileName: record.paymentSlipFileName } : {}),
     ...(record.paymentSlipDataUrl
@@ -568,13 +618,6 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
           slipUrl: record.paymentSlipDataUrl,
         }
       : {}),
-    items: record.items.map((item) => ({
-      sku: item.product.id,
-      name: item.product.name,
-      category: item.product.categoryLabelTh || item.product.category,
-      quantity: item.quantity,
-      unitPriceTHB: item.product.price,
-    })),
     subtotalTHB: record.subtotal,
     discountTHB: record.bundleDiscount,
     discountLabel: record.bundleDiscount > 0 ? 'ส่วนลด Bundle 15%' : undefined,
@@ -587,8 +630,6 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     trackingNumber: record.trackingNumber,
     shippingStage: record.shippingStage,
     statusHistory: record.statusHistory,
-    source: 'gg-six-sepia.vercel.app',
-    sourceHost: getSourceHostLabel(),
   };
 }
 
@@ -648,9 +689,9 @@ async function forwardOrderToAdminSite(
     return {
       attempted: false,
       synced: false,
-      statusCode: 401,
+      statusCode: 503,
       error:
-        'เซิร์ฟเวอร์นี้ยังไม่ได้ตั้งค่า ADMIN_CONNECTION_KEY ใน Environment Variables จึงยังส่งเข้าเว็บแอดมินไม่ได้',
+        'ระบบยังไม่ได้ตั้งค่า WEBHOOK_SECRET หรือ ADMIN_CONNECTION_KEY บนเซิร์ฟเวอร์ จึงยังไม่สามารถส่งคำสั่งซื้อไปยังระบบหลังบ้านได้',
     };
   }
 
@@ -688,7 +729,14 @@ async function forwardOrderToAdminSite(
         response.status === 422 ||
         response.status >= 500)
     ) {
-      const { paymentSlipDataUrl: _slip, slipUrl: _slipUrl, ...compactPayload } = basePayload;
+      const { paymentSlipDataUrl: _slip, slipUrl: _slipUrl, ...restPayload } = basePayload;
+      const compactPayload = {
+        ...restPayload,
+        payment: {
+          ...restPayload.payment,
+          slipUrl: null,
+        },
+      };
       response = await fetch(endpoint.toString(), {
         method: 'POST',
         headers: buildAdminBridgeHeaders(),
@@ -818,6 +866,8 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
       ? body.paymentMethod
       : null;
   const rawAddress = typeof body.address === 'string' ? body.address.trim().slice(0, 400) : '';
+  const customerNote =
+    typeof body.customerNote === 'string' ? body.customerNote.trim().slice(0, 400) : '';
   const transferConfirmed = body.transferConfirmed === true;
   const items = Array.isArray(body.items) ? body.items : [];
 
@@ -961,6 +1011,7 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
     customerPhone,
     deliveryMethod,
     address,
+    ...(customerNote ? { customerNote } : {}),
     paymentMethod,
     items: sanitizedItems,
     subtotal,
@@ -997,10 +1048,23 @@ export async function handleCreateOrder(req: ApiRequestLike, res: ServerResponse
     ownerDeviceId: deviceId,
   };
 
+  const adminSync = await forwardOrderToAdminSite(newRecord);
+  if (!adminSync.synced) {
+    const failureStatus =
+      adminSync.statusCode && adminSync.statusCode >= 400 && adminSync.statusCode < 600
+        ? adminSync.statusCode
+        : 502;
+    sendJson(res, failureStatus, {
+      error:
+        adminSync.error ||
+        'ไม่สามารถส่งข้อมูลคำสั่งซื้อไปยังระบบหลังบ้านได้ กรุณากดลองส่งใหม่อีกครั้ง',
+      adminSync,
+    });
+    return;
+  }
+
   existingOrders.unshift(newRecord);
   writeOrdersToDisk(existingOrders);
-
-  const adminSync = await forwardOrderToAdminSite(newRecord);
 
   sendJson(res, 201, {
     order: toPublicOrder(newRecord),
