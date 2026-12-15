@@ -56,6 +56,20 @@ export interface PromotionCampaign {
   actionType: 'add-bundle' | 'view-catalog' | 'filter-headsets';
 }
 
+export interface TemporaryPromotion {
+  id: string;
+  numberLabel: string;
+  titleTh: string;
+  titleEn: string;
+  periodTh: string;
+  detailTh: string;
+  specialConditionTh?: string;
+  highlightMetric: string;
+  ctaLabel: string;
+  targetCategory: CategoryId;
+  actionMode?: 'category' | 'checkout';
+}
+
 export interface FestiveDateEvent {
   id: string;
   nameTh: string;

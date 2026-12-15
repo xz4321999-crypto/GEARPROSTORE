@@ -1,6 +1,20 @@
 import React, { useState } from 'react';
-import { ArrowRight, Calendar, Check, Gift, Percent, ShoppingCart, Truck } from 'lucide-react';
-import { FESTIVE_CALENDAR, PRODUCTS, PROMOTIONS } from '../data/catalog';
+import {
+  ArrowRight,
+  Calendar,
+  Check,
+  Clock,
+  Gamepad2,
+  Gift,
+  GraduationCap,
+  Monitor,
+  Percent,
+  ShoppingCart,
+  Sparkles,
+  Truck,
+  Zap,
+} from 'lucide-react';
+import { FESTIVE_CALENDAR, PRODUCTS, PROMOTIONS, TEMPORARY_PROMOTIONS } from '../data/catalog';
 import { CategoryId, PageId, Product } from '../types';
 import { formatThb } from '../utils/promotions';
 import { ProductVisual } from '../components/ProductVisual';
@@ -44,6 +58,14 @@ export const PromotionsPage: React.FC<PromotionsPageProps> = ({
     if (index === 0) return <Percent className="h-6 w-6 text-[#D6B45A]" />;
     if (index === 1) return <Truck className="h-6 w-6 text-[#00E5FF]" />;
     return <Gift className="h-6 w-6 text-[#D946EF]" />;
+  };
+
+  const renderTempPromoIcon = (index: number) => {
+    if (index === 0) return <Zap className="h-5 w-5 text-[#D6B45A]" />;
+    if (index === 1) return <Gamepad2 className="h-5 w-5 text-[#00E5FF]" />;
+    if (index === 2) return <GraduationCap className="h-5 w-5 text-[#D946EF]" />;
+    if (index === 3) return <Monitor className="h-5 w-5 text-[#00E5FF]" />;
+    return <Clock className="h-5 w-5 text-[#D6B45A]" />;
   };
 
   return (
@@ -143,6 +165,93 @@ export const PromotionsPage: React.FC<PromotionsPageProps> = ({
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 )}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Dedicated Temporary / Flash Promotions Section */}
+      <section
+        id="temporary-promotions"
+        aria-labelledby="temp-promos-heading"
+        className="mt-12 rounded-xl border border-[#00E5FF]/65 bg-[#152A42] p-6 sm:p-8"
+      >
+        <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-5 md:flex-row md:items-end">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-[#00E5FF]">
+              <Sparkles className="h-4 w-4" />
+              <span>LIMITED-TIME CAMPAIGNS · โปรโมชั่นชั่วคราว</span>
+            </div>
+            <h2
+              id="temp-promos-heading"
+              className="mt-2 font-display text-2xl font-bold text-white"
+            >
+              โปรโมชั่นชั่วคราวตามช่วงเวลาและแคมเปญพิเศษ (5 รายการ)
+            </h2>
+          </div>
+          <p className="text-xs text-[#CBD5E1]">
+            อัปเดตสิทธิ์พิเศษเฉพาะรอบวันเลขเบิ้ล Flash Sale เปิดเทอม ปลายเดือน และ Happy Hour
+          </p>
+        </div>
+
+        <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {TEMPORARY_PROMOTIONS.map((promo, idx) => (
+            <article
+              key={promo.id}
+              className={`flex flex-col justify-between rounded-xl border border-[#D6B45A]/65 bg-[#0B192C] p-6 transition-all duration-150 hover:border-[#00E5FF] hover:shadow-[0_10px_28px_rgba(0,229,255,0.16)] ${
+                idx === TEMPORARY_PROMOTIONS.length - 1 ? 'md:col-span-2 lg:col-span-1' : ''
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D6B45A]/50 bg-[#152A42]">
+                    {renderTempPromoIcon(idx)}
+                  </div>
+                  <span className="font-mono-num rounded border border-[#00E5FF]/40 bg-[#152A42] px-2.5 py-1 text-[11px] font-bold text-[#00E5FF]">
+                    โปรชั่วคราว #{promo.numberLabel}
+                  </span>
+                </div>
+
+                <h3 className="mt-4 font-display text-lg font-bold text-white">
+                  {promo.titleTh}
+                </h3>
+                <p className="mt-0.5 text-xs font-semibold text-[#D6B45A]">{promo.titleEn}</p>
+
+                <div className="mt-3 rounded-lg border border-white/10 bg-[#152A42]/75 px-3 py-2 text-xs text-[#CBD5E1]">
+                  <span className="font-semibold text-[#00E5FF]">ระยะเวลา: </span>
+                  <span>{promo.periodTh}</span>
+                </div>
+
+                <p className="mt-3 text-sm leading-relaxed text-[#CBD5E1]">{promo.detailTh}</p>
+
+                {promo.specialConditionTh && (
+                  <p className="mt-3 rounded-lg border border-[#D946EF]/55 bg-[#D946EF]/10 px-3 py-2 text-xs font-medium text-[#F5D0FE]">
+                    เงื่อนไขพิเศษ: {promo.specialConditionTh}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-5 border-t border-white/10 pt-4">
+                <p className="font-mono-num text-sm font-bold text-[#D6B45A]">
+                  {promo.highlightMetric}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (promo.actionMode === 'checkout') {
+                      onNavigate(PageId.Checkout);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    } else {
+                      onBrowseCategory(promo.targetCategory);
+                    }
+                  }}
+                  className="mt-3 inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A]/75 bg-[#152A42] px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-[#00E5FF] hover:text-[#00E5FF]"
+                >
+                  <span>{promo.ctaLabel}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
             </article>
           ))}

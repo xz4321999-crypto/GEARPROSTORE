@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Download,
   Gift,
   ImagePlus,
   MapPin,
@@ -41,6 +42,7 @@ import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
 import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
 import {
+  downloadReceiptPdfBlob,
   GeneratedReceiptPdf,
   generateReceiptPdfFromElement,
 } from '../utils/receiptPdf';
@@ -683,6 +685,33 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+            <button
+              type="button"
+              disabled={pdfGenerating}
+              onClick={async () => {
+                if (generatedPdf) {
+                  downloadReceiptPdfBlob(generatedPdf.blob, generatedPdf.fileName);
+                  return;
+                }
+                if (!pdfDocRef.current) return;
+                setPdfGenerating(true);
+                try {
+                  const pdf = await generateReceiptPdfFromElement(
+                    pdfDocRef.current,
+                    `GEARPRO-Receipt-RCP-${receipt.orderId}.pdf`
+                  );
+                  setGeneratedPdf(pdf);
+                  downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
+                } finally {
+                  setPdfGenerating(false);
+                }
+              }}
+              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-6 py-2.5 text-sm font-bold text-[#0B192C] shadow-[0_0_20px_rgba(214,180,90,0.28)] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-65"
+            >
+              <Download className="h-4 w-4" />
+              <span>{pdfGenerating ? 'กำลังสร้างใบเสร็จ...' : 'ดาวน์โหลดใบเสร็จ'}</span>
+            </button>
+
             {!isCancelled && (
               <button
                 type="button"

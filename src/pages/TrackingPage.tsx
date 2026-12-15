@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   History,
   MapPin,
   Package,
@@ -29,6 +30,8 @@ import {
 import { formatThb } from '../utils/promotions';
 import { CancelOrderModal } from '../components/CancelOrderModal';
 import { ProductVisual, StoreImage } from '../components/ProductVisual';
+import { ReceiptPdfDocument } from '../components/ReceiptPdfDocument';
+import { downloadReceiptPdfBlob, generateReceiptPdfFromElement } from '../utils/receiptPdf';
 
 interface TrackingPageProps {
   orders: OrderReceipt[];
@@ -105,6 +108,28 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
   const [retryResults, setRetryResults] = useState<Record<string, AdminSyncStatus>>({});
+  const [pdfRenderOrder, setPdfRenderOrder] = useState<OrderReceipt | null>(null);
+  const [downloadingPdfOrderId, setDownloadingPdfOrderId] = useState<string | null>(null);
+  const trackingPdfRef = useRef<HTMLDivElement>(null);
+
+  const handleDownloadOrderPdf = async (order: OrderReceipt) => {
+    setActionError(null);
+    setDownloadingPdfOrderId(order.orderId);
+    setPdfRenderOrder(order);
+    await new Promise((resolve) => window.setTimeout(resolve, 180));
+    try {
+      if (!trackingPdfRef.current) return;
+      const pdf = await generateReceiptPdfFromElement(
+        trackingPdfRef.current,
+        `GEARPRO-Receipt-RCP-${order.orderId}.pdf`
+      );
+      downloadReceiptPdfBlob(pdf.blob, pdf.fileName);
+    } catch {
+      setActionError('ไม่สามารถสร้างไฟล์ใบเสร็จ PDF ได้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setDownloadingPdfOrderId(null);
+    }
+  };
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -515,26 +540,42 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Tracking Number Box */}
-                  <div className="flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-[#0B192C] px-4 py-2.5 lg:justify-end">
-                    <div>
-                      <span className="block text-[11px] text-[#CBD5E1]">
-                        {order.deliveryMethod === 'pickup'
-                          ? 'รหัสรับสินค้าหน้าร้าน'
-                          : 'เลขติดตามพัสดุ (Flash / Kerry)'}
-                      </span>
-                      <span className="font-mono-num text-sm font-bold text-[#D6B45A]">
-                        {order.trackingNumber}
-                      </span>
-                    </div>
+                  {/* Header Right Controls: Download Receipt PDF + Tracking Number Box */}
+                  <div className="flex flex-wrap items-center gap-3 lg:justify-end">
                     <button
                       type="button"
-                      onClick={() => handleCopyTracking(order.trackingNumber)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#D6B45A]/50 px-2.5 py-1.5 text-xs font-semibold text-[#D6B45A] transition-colors hover:border-[#00E5FF] hover:text-[#00E5FF]"
+                      disabled={downloadingPdfOrderId === order.orderId}
+                      onClick={() => void handleDownloadOrderPdf(order)}
+                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[#D6B45A] bg-[#D6B45A] px-4 py-2 text-xs font-bold text-[#0B192C] transition-all hover:brightness-110 disabled:cursor-wait disabled:opacity-65"
                     >
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>{copiedCode === order.trackingNumber ? 'คัดลอกแล้ว' : 'คัดลอก'}</span>
+                      <Download className="h-4 w-4 shrink-0" />
+                      <span>
+                        {downloadingPdfOrderId === order.orderId
+                          ? 'กำลังสร้างใบเสร็จ...'
+                          : 'ดาวน์โหลดใบเสร็จ'}
+                      </span>
                     </button>
+
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-[#0B192C] px-4 py-2.5 lg:justify-end">
+                      <div>
+                        <span className="block text-[11px] text-[#CBD5E1]">
+                          {order.deliveryMethod === 'pickup'
+                            ? 'รหัสรับสินค้าหน้าร้าน'
+                            : 'เลขติดตามพัสดุ (Flash / Kerry)'}
+                        </span>
+                        <span className="font-mono-num text-sm font-bold text-[#D6B45A]">
+                          {order.trackingNumber}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyTracking(order.trackingNumber)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#D6B45A]/50 px-2.5 py-1.5 text-xs font-semibold text-[#D6B45A] transition-colors hover:border-[#00E5FF] hover:text-[#00E5FF]"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>{copiedCode === order.trackingNumber ? 'คัดลอกแล้ว' : 'คัดลอก'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -810,6 +851,15 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {pdfRenderOrder && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 -left-[12000px] z-[-1] opacity-100"
+        >
+          <ReceiptPdfDocument ref={trackingPdfRef} order={pdfRenderOrder} />
         </div>
       )}
 

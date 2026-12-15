@@ -73,7 +73,7 @@ export const ReceiptPdfDocument = React.forwardRef<HTMLDivElement, ReceiptPdfDoc
                   GEAR PRO STORE
                 </h2>
                 <p className="font-medium text-[#334155]">
-                  ศูนย์จำหน่ายอุปกรณ์เสริมคอมพิวเตอร์และเกมมิงเกียร์ของแท้ประกันศูนย์ไทย
+                  ศูนย์จำหน่ายอุปกรณ์เสริมคอมพิวเตอร์และเกมมิ่งเกียร์ของแท้ประกันศูนย์ไทย
                 </p>
                 <p>ที่ตั้ง: วิทยาลัยอาชีวศึกษาเอเซีย (ร้านอยู่ภายในโรงเรียน)</p>
                 <p>เว็บไซต์: https://gg-six-sepia.vercel.app/</p>

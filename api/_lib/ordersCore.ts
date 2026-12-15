@@ -549,12 +549,14 @@ export function mapOrderForAdminConsole(record: StoredOrderRecord, nowDate = new
     discountLabel: record.bundleDiscount > 0 ? 'ส่วนลด Bundle 15%' : undefined,
     shippingFeeTHB: record.shippingFee,
     totalTHB: record.total,
+    totalAmount: record.total,
     freeGiftName: record.freeGiftName,
     notes: noteParts.join(' · '),
     trackingNumber: record.trackingNumber,
     shippingStage: record.shippingStage,
     statusHistory: record.statusHistory,
-    source: getSourceHostLabel(),
+    source: 'gg-six-sepia.vercel.app',
+    sourceHost: getSourceHostLabel(),
   };
 }
 
@@ -622,13 +624,18 @@ async function forwardOrderToAdminSite(
 
   try {
     const basePayload = mapOrderForAdminConsole(record);
+    const pdfDataUrl = pdfAttachment
+      ? `data:application/pdf;base64,${pdfAttachment.base64}`
+      : undefined;
     const fullPayload = pdfAttachment
       ? {
           ...basePayload,
+          hasPdf: true,
+          pdfFileName: pdfAttachment.fileName,
+          pdfDataUrl,
           receiptPdfFileName: pdfAttachment.fileName,
           receiptPdfMimeType: pdfAttachment.mimeType,
-          receiptPdfBase64: pdfAttachment.base64,
-          receiptPdfDataUrl: `data:application/pdf;base64,${pdfAttachment.base64}`,
+          receiptPdfDataUrl: pdfDataUrl,
         }
       : basePayload;
 
@@ -641,10 +648,13 @@ async function forwardOrderToAdminSite(
 
     let pdfAccepted = Boolean(pdfAttachment && response.ok);
 
-    // If admin endpoint rejects large attachment payload (PDF or slip), retry with clean base order data so the order never drops
+    // If admin endpoint rejects attachment payload (400/413/422/500), retry with clean structured order data so the order never drops
     if (
       (pdfAttachment || basePayload.paymentSlipDataUrl) &&
-      (response.status === 413 || response.status === 400 || response.status === 422)
+      (response.status === 413 ||
+        response.status === 400 ||
+        response.status === 422 ||
+        response.status >= 500)
     ) {
       const { paymentSlipDataUrl: _slip, ...compactPayload } = basePayload;
       response = await fetch(endpoint.toString(), {

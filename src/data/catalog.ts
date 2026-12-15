@@ -5,6 +5,7 @@ import {
   Product,
   PromotionCampaign,
   TeamMember,
+  TemporaryPromotion,
 } from '../types';
 import { AUDIO_AND_MICS_PRODUCTS } from './products/audioAndMics';
 import { DESK_AND_CABLES_PRODUCTS } from './products/deskAndCables';
@@ -168,6 +169,75 @@ export const PROMOTIONS: PromotionCampaign[] = [
     highlightMetric: 'รับฟรี SteelSeries QcK',
     ctaLabel: 'ดูหูฟังไร้สายที่ร่วมรายการ',
     actionType: 'filter-headsets',
+  },
+];
+
+export const TEMPORARY_PROMOTIONS: TemporaryPromotion[] = [
+  {
+    id: 'temp-new-year-flash',
+    numberLabel: '01',
+    titleTh: 'โปรโมชั่น Flash Sale ต้อนรับปีใหม่',
+    titleEn: 'New Year Upgrade Deal',
+    periodTh: '1 – 15 มกราคม 2027 (จำกัดเพียง 15 วัน)',
+    detailTh:
+      'ลดทันที 10% สำหรับกลุ่มสินค้า คีย์บอร์ด Mechanical และเมาส์ไร้สาย ทุกรุ่น (ไม่มีขั้นต่ำ)',
+    specialConditionTh: 'จำกัดสิทธิ์เพียง 50 ออเดอร์แรก เท่านั้น',
+    highlightMetric: 'ลดทันที 10% ไม่มีขั้นต่ำ',
+    ctaLabel: 'เลือกช้อปคีย์บอร์ด & เมาส์',
+    targetCategory: CategoryId.KeyboardsAndCaps,
+    actionMode: 'category',
+  },
+  {
+    id: 'temp-duo-pro-bundle',
+    numberLabel: '02',
+    titleTh: 'โปรโมชั่นคู่หูสายเกม',
+    titleEn: 'Duo Pro Bundle',
+    periodTh: 'เฉพาะวันเลขเบิ้ล (เช่น 1.1 / 2.2 / 3.3 — ระยะเวลา 3 วันต่อรอบ)',
+    detailTh:
+      'ซื้อ เมาส์เกมมิ่ง คู่กับ แผ่นรองเมาส์ รุ่นใดก็ได้ รับส่วนลดเพิ่มทันที 200 บาท พร้อมแถมฟรี สายรัดเก็บสายไฟ (Cable Organizer) ลายโลโก้ร้าน',
+    highlightMetric: 'ลดเพิ่ม 200.- + ฟรี Cable Organizer',
+    ctaLabel: 'เลือกช้อปเมาส์ & แผ่นรองเมาส์',
+    targetCategory: CategoryId.MiceAndPads,
+    actionMode: 'category',
+  },
+  {
+    id: 'temp-student-back-to-school',
+    numberLabel: '03',
+    titleTh: 'โปรโมชั่นเอาใจวัยเรียน',
+    titleEn: 'Student Back-to-School Special',
+    periodTh: '1 – 31 พฤษภาคม (ช่วงเปิดภาคเรียนใหม่)',
+    detailTh:
+      'สำหรับนักเรียนและนักศึกษา ซื้ออุปกรณ์จัดโต๊ะคอมหรือหูฟังครบ 1,500 บาทขึ้นไป รับสิทธิ์ ส่งฟรีทั่วประเทศ (จากปกติต้องครบ 2,500 บาท) หรือรับส่วนลด 5% เมื่อมารับสินค้าด้วยตนเองที่ร้าน (สาขาวิทยาลัยอาชีวศึกษาเอเซีย)',
+    highlightMetric: 'ส่งฟรีครบ 1,500.- / รับหน้าร้านลด 5%',
+    ctaLabel: 'ดูอุปกรณ์จัดโต๊ะและหูฟัง',
+    targetCategory: CategoryId.AudioAndMics,
+    actionMode: 'category',
+  },
+  {
+    id: 'temp-desk-setup-weekend',
+    numberLabel: '04',
+    titleTh: 'โปรโมชั่นคืนกำไรสายจัดโต๊ะคอม',
+    titleEn: 'Desk Setup Weekend',
+    periodTh: 'เฉพาะวันศุกร์ – อาทิตย์ สัปดาห์สุดท้ายของเดือน (3 วันเท่านั้น)',
+    detailTh:
+      'เมื่อซื้อสินค้าในหมวด อุปกรณ์จัดโต๊ะคอม, ฮับ (Hubs) และสายเชื่อมต่อ ครบ 2 ชิ้นขึ้นไป รับส่วนลด 15% สำหรับชิ้นที่ 2 ทันที',
+    highlightMetric: 'ชิ้นที่ 2 ลดทันที 15%',
+    ctaLabel: 'เลือกช้อปหมวดจัดโต๊ะ & Hubs',
+    targetCategory: CategoryId.DeskAndCables,
+    actionMode: 'category',
+  },
+  {
+    id: 'temp-happy-hour-15',
+    numberLabel: '05',
+    titleTh: 'โปรโมชั่นนาทีทองก่อนตัดรอบส่ง',
+    titleEn: '15:00 Happy Hour!',
+    periodTh: 'ทุกวันพุธ เวลา 12:00 – 15:00 น. (3 ชั่วโมงก่อนตัดรอบส่งประจำวัน)',
+    detailTh:
+      'ลูกค้าที่สั่งซื้อและแจ้งชำระเงินภายในช่วงเวลาดังกล่าว รับฟรี โค้ดส่วนลด 100 บาท สำหรับใช้ในครั้งถัดไป หรือรับสิทธิ์อัปเกรดการจัดส่งแบบด่วนพิเศษ (Express Delivery) ฟรี',
+    highlightMetric: 'ฟรีโค้ดลด 100.- / อัปเกรดส่งด่วนฟรี',
+    ctaLabel: 'ไปหน้าสั่งซื้อและแจ้งชำระเงิน',
+    targetCategory: CategoryId.All,
+    actionMode: 'checkout',
   },
 ];
 
