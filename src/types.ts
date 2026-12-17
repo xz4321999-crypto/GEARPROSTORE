@@ -139,6 +139,7 @@ export interface OrderReceipt {
   statusHistory: OrderTimelineEntry[];
   cancelledAt?: string;
   cancelledAtMs?: number;
+  cancelledBy?: 'customer' | 'admin';
   cancelReason?: string;
   adminSync?: AdminSyncStatus;
 }

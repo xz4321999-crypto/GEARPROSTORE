@@ -8,7 +8,7 @@ import {
 
 export default async function handler(req: ApiRequestLike, res: ServerResponse): Promise<void> {
   if (req.method === 'GET') {
-    handleGetOrders(req, res);
+    await handleGetOrders(req, res);
     return;
   }
   if (req.method === 'POST') {

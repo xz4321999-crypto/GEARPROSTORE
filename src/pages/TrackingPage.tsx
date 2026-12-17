@@ -52,17 +52,17 @@ const STAGE_INDEX: Record<ShippingStage, number> = {
 
 const getStageBadgeText = (order: OrderReceipt): string => {
   if (order.shippingStage === 'cancelled' || order.status === 'cancelled') {
-    return 'ยกเลิกคำสั่งซื้อแล้ว';
+    return 'ยกเลิกคำสั่งซื้อ';
   }
   if (order.shippingStage === 'delivered') {
-    return order.deliveryMethod === 'pickup' ? 'รับสินค้าหน้าร้านเรียบร้อย' : 'จัดส่งพัสดุสำเร็จ';
+    return 'จัดส่งสำเร็จ';
   }
   if (order.shippingStage === 'shipped') {
     return order.deliveryMethod === 'pickup'
       ? 'สินค้าพร้อมรับที่โรงเรียนแล้ว'
       : 'อยู่ระหว่างจัดส่งพัสดุ';
   }
-  return 'จ่ายเงินแล้ว · กำลังตรวจสอบและแพ็กพัสดุ';
+  return 'จ่ายเงินแล้ว - กำลังตรวจสอบและแพ็กพัสดุ';
 };
 
 const getExpectedDispatchSchedule = (order: OrderReceipt): string => {
@@ -106,19 +106,24 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const trackingPdfRef = useRef<HTMLDivElement>(null);
 
-  const hasCancelledOrders = useMemo(
-    () => orders.some((o) => o.status === 'cancelled' || o.shippingStage === 'cancelled'),
+  const hasCustomerCancelledOrders = useMemo(
+    () =>
+      orders.some(
+        (o) =>
+          (o.status === 'cancelled' || o.shippingStage === 'cancelled') &&
+          o.cancelledBy !== 'admin'
+      ),
     [orders]
   );
 
   useEffect(() => {
-    if (!hasCancelledOrders) return;
+    if (!hasCustomerCancelledOrders) return;
     setNowMs(Date.now());
     const interval = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [hasCancelledOrders]);
+  }, [hasCustomerCancelledOrders]);
 
   const handleDownloadOrderPdf = async (order: OrderReceipt) => {
     setActionError(null);
@@ -525,9 +530,9 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                       </h2>
 
                       {isCancelled ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#EF4444]/60 bg-[#450A0A]/65 px-3 py-1 text-xs font-bold text-[#FCA5A5]">
-                          <XCircle className="h-3.5 w-3.5" />
-                          <span>ยกเลิกแล้ว</span>
+                        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#EF4444]/75 bg-gradient-to-r from-[#7F1D1D]/80 to-[#701A75]/80 px-3 py-1 text-xs font-bold text-[#FECACA]">
+                          <XCircle className="h-3.5 w-3.5 text-[#F87171]" />
+                          <span>ยกเลิกคำสั่งซื้อ</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/70 bg-[#064E3B]/65 px-3 py-1 text-xs font-bold text-[#6EE7B7]">
@@ -542,7 +547,15 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>แจ้งชำระเงิน {order.paidAt}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-semibold text-[#00E5FF]">
+                      <span
+                        className={`font-semibold ${
+                          isCancelled
+                            ? 'text-[#F472B6]'
+                            : order.shippingStage === 'delivered'
+                              ? 'text-[#34D399]'
+                              : 'text-[#00E5FF]'
+                        }`}
+                      >
                         {getStageBadgeText(order)}
                       </span>
                     </div>
@@ -604,17 +617,19 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                   <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     {steps.map((step, idx) => {
                       const Icon = step.icon;
-                      const isDone = idx <= currentStageNum;
-                      const isCurrent = idx === currentStageNum;
+                      const isDelivered = order.shippingStage === 'delivered';
+                      const isCurrent = !isDelivered && idx === currentStageNum;
+                      const isDone = isDelivered || idx < currentStageNum;
+                      const isShippedStep = idx === 2 && order.shippingStage === 'shipped';
 
                       return (
                         <div
                           key={step.key}
                           className={`rounded-lg border p-4 transition-colors ${
                             isCurrent
-                              ? 'border-[#00E5FF] bg-[#0B192C]'
+                              ? 'border-[#00E5FF] bg-[#0B192C] shadow-[0_0_20px_rgba(0,229,255,0.16)]'
                               : isDone
-                                ? 'border-[#10B981]/55 bg-[#0B192C]/85'
+                                ? 'border-[#10B981]/75 bg-[#064E3B]/20'
                                 : 'border-white/10 bg-[#0B192C]/45 opacity-70'
                           }`}
                         >
@@ -636,25 +651,51 @@ export const TrackingPage: React.FC<TrackingPageProps> = ({
                           </div>
                           <p className="mt-3 text-sm font-bold text-white">{step.label}</p>
                           <p className="mt-0.5 text-xs text-[#CBD5E1]">{step.desc}</p>
+                          {isShippedStep && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyTracking(order.trackingNumber)}
+                              className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded border border-[#00E5FF]/55 bg-[#152A42] px-2 py-1 text-[11px] font-semibold text-[#00E5FF] transition-colors hover:border-[#D6B45A] hover:text-[#D6B45A]"
+                            >
+                              <Copy className="h-3 w-3" />
+                              <span>
+                                {copiedCode === order.trackingNumber
+                                  ? 'คัดลอกเลขพัสดุแล้ว'
+                                  : 'คัดลอกเลขพัสดุ'}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="mt-6 rounded-lg border border-[#EF4444]/45 bg-[#450A0A]/40 p-4 text-sm text-[#FECACA]">
-                    <p>
-                      คำสั่งซื้อถูกยกเลิกเมื่อ <span className="font-mono-num">{order.cancelledAt}</span>
-                      {order.cancelReason ? ` · เหตุผล: ${order.cancelReason}` : ''}
+                  <div className="mt-6 rounded-lg border border-[#EF4444]/55 bg-gradient-to-r from-[#450A0A]/55 to-[#4A044E]/45 p-4 text-sm text-[#FECACA]">
+                    <p className="font-semibold text-white">
+                      คำสั่งซื้อนี้ถูกยกเลิกแล้ว
+                      {order.cancelledAt ? (
+                        <span className="font-mono-num font-normal text-[#FECACA]">
+                          {' '}
+                          (เมื่อ {order.cancelledAt})
+                        </span>
+                      ) : null}
                     </p>
-                    <p className="mt-1 text-xs text-[#FCA5A5]">
-                      รายการนี้จะหายไปอัตโนมัติในอีก{' '}
-                      <span className="font-mono-num font-bold text-white">
-                        {typeof order.cancelledAtMs === 'number'
-                          ? Math.max(1, Math.ceil((order.cancelledAtMs + 10_000 - nowMs) / 1000))
-                          : 10}
-                      </span>{' '}
-                      วินาที
-                    </p>
+                    {order.cancelReason && (
+                      <p className="mt-1 text-xs text-[#E2E8F0]">
+                        เหตุผล: <span className="text-white">{order.cancelReason}</span>
+                      </p>
+                    )}
+                    {order.cancelledBy !== 'admin' && (
+                      <p className="mt-1 text-xs text-[#FCA5A5]">
+                        รายการนี้จะหายไปอัตโนมัติในอีก{' '}
+                        <span className="font-mono-num font-bold text-white">
+                          {typeof order.cancelledAtMs === 'number'
+                            ? Math.max(1, Math.ceil((order.cancelledAtMs + 10_000 - nowMs) / 1000))
+                            : 10}
+                        </span>{' '}
+                        วินาที
+                      </p>
+                    )}
                   </div>
                 )}
 

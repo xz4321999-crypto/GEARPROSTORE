@@ -3,6 +3,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
   type ApiRequestLike,
+  handleAdminStatusWebhook,
   handleAdvanceOrder,
   handleCancelOrder,
   handleCreateOrder,
@@ -25,7 +26,7 @@ async function startServer() {
   });
 
   app.get('/api/orders', (req, res) => {
-    handleGetOrders(req as unknown as ApiRequestLike, res);
+    void handleGetOrders(req as unknown as ApiRequestLike, res);
   });
 
   app.get('/api/admin/orders', (req, res) => {
@@ -34,6 +35,14 @@ async function startServer() {
 
   app.post('/api/orders', (req, res) => {
     void handleCreateOrder(req as unknown as ApiRequestLike, res);
+  });
+
+  app.post('/api/orders/status-webhook', (req, res) => {
+    void handleAdminStatusWebhook(req as unknown as ApiRequestLike, res);
+  });
+
+  app.patch('/api/orders/status-webhook', (req, res) => {
+    void handleAdminStatusWebhook(req as unknown as ApiRequestLike, res);
   });
 
   app.get('/api/orders/:orderId/receipt', (req, res) => {

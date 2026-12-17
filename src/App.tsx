@@ -144,8 +144,11 @@ export default function App() {
     }
   }, []);
 
-  const fetchOrders = useCallback(async () => {
-    setOrdersLoading(true);
+  const fetchOrders = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setOrdersLoading(true);
+    }
     try {
       const response = await fetch('/api/orders', {
         method: 'GET',
@@ -195,7 +198,9 @@ export default function App() {
     } catch {
       // Ignore transient network errors
     } finally {
-      setOrdersLoading(false);
+      if (!silent) {
+        setOrdersLoading(false);
+      }
     }
   }, [buildApiHeaders, safeReadJson]);
 
@@ -219,20 +224,40 @@ export default function App() {
   }, [fetchOrders]);
 
   useEffect(() => {
-    if (activePage === PageId.Tracking) {
-      void fetchOrders();
-    }
+    if (activePage !== PageId.Tracking) return;
+    void fetchOrders();
+
+    const interval = window.setInterval(() => {
+      void fetchOrders({ silent: true });
+    }, 5000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchOrders({ silent: true });
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
   }, [activePage, fetchOrders]);
 
   useEffect(() => {
     const CANCELLED_RETENTION_MS = 10_000;
     const now = Date.now();
-    const cancelledOrders = orders.filter(
-      (o) => o.status === 'cancelled' || o.shippingStage === 'cancelled'
+    const customerCancelledOrders = orders.filter(
+      (o) =>
+        (o.status === 'cancelled' || o.shippingStage === 'cancelled') &&
+        o.cancelledBy !== 'admin'
     );
-    if (cancelledOrders.length === 0) return;
+    if (customerCancelledOrders.length === 0) return;
 
-    const hasExpired = cancelledOrders.some(
+    const hasExpired = customerCancelledOrders.some(
       (o) => typeof o.cancelledAtMs !== 'number' || now - o.cancelledAtMs >= CANCELLED_RETENTION_MS
     );
     if (hasExpired) {
@@ -240,7 +265,7 @@ export default function App() {
         const currentNow = Date.now();
         const next = prev.filter((o) => {
           const isCancelled = o.status === 'cancelled' || o.shippingStage === 'cancelled';
-          if (!isCancelled) return true;
+          if (!isCancelled || o.cancelledBy === 'admin') return true;
           return typeof o.cancelledAtMs === 'number' && currentNow - o.cancelledAtMs < CANCELLED_RETENTION_MS;
         });
         if (isEphemeralRef.current && ipMaskedRef.current) {
@@ -251,7 +276,7 @@ export default function App() {
       return;
     }
 
-    const nextExpiryMs = cancelledOrders.reduce((minWait, o) => {
+    const nextExpiryMs = customerCancelledOrders.reduce((minWait, o) => {
       const remaining = Math.max(50, (o.cancelledAtMs as number) + CANCELLED_RETENTION_MS - now);
       return Math.min(minWait, remaining);
     }, CANCELLED_RETENTION_MS);
@@ -261,7 +286,7 @@ export default function App() {
         const currentNow = Date.now();
         const next = prev.filter((o) => {
           const isCancelled = o.status === 'cancelled' || o.shippingStage === 'cancelled';
-          if (!isCancelled) return true;
+          if (!isCancelled || o.cancelledBy === 'admin') return true;
           return typeof o.cancelledAtMs === 'number' && currentNow - o.cancelledAtMs < CANCELLED_RETENTION_MS;
         });
         if (isEphemeralRef.current && ipMaskedRef.current) {
@@ -559,6 +584,7 @@ export default function App() {
     }
     const updated: OrderReceipt = {
       ...data.order,
+      cancelledBy: data.order.cancelledBy || 'customer',
       cancelledAtMs:
         typeof data.order.cancelledAtMs === 'number' ? data.order.cancelledAtMs : Date.now(),
     };

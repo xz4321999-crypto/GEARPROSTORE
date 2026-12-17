@@ -58,6 +58,7 @@ export interface StoredOrderRecord {
   statusHistory: OrderTimelineEntry[];
   cancelledAt?: string;
   cancelledAtMs?: number;
+  cancelledBy?: 'customer' | 'admin';
   cancelReason?: string;
   ownerIp: string;
   ownerDeviceId: string;
@@ -90,6 +91,7 @@ function pruneExpiredCancelledOrders(
   const kept = orders.filter((order) => {
     const isCancelled = order.status === 'cancelled' || order.shippingStage === 'cancelled';
     if (!isCancelled) return true;
+    if (order.cancelledBy === 'admin') return true;
     if (typeof order.cancelledAtMs !== 'number') return false;
     return nowMs - order.cancelledAtMs < CANCELLED_ORDER_RETENTION_MS;
   });
@@ -837,14 +839,198 @@ function timingSafeSecretEquals(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-export function handleGetOrders(req: ApiRequestLike, res: ServerResponse): void {
+function mapExternalStatusToShippingStage(
+  candidate: Record<string, unknown>
+): ShippingStage | null {
+  const rawTokens = [
+    candidate.shippingStage,
+    candidate.orderStatus,
+    candidate.status,
+    candidate.orderStatusText,
+    candidate.paymentStatus,
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim().toLowerCase());
+
+  if (rawTokens.length === 0) return null;
+  const joined = rawTokens.join(' ');
+
+  if (
+    joined.includes('cancelled') ||
+    joined.includes('canceled') ||
+    joined.includes('ยกเลิก')
+  ) {
+    return 'cancelled';
+  }
+  if (
+    joined.includes('delivered') ||
+    joined.includes('completed') ||
+    joined.includes('จัดส่งสำเร็จ') ||
+    joined.includes('ส่งสำเร็จ') ||
+    joined.includes('รับสินค้าเรียบร้อย') ||
+    joined.includes('ลูกค้ารับสินค้าครบถ้วน')
+  ) {
+    return 'delivered';
+  }
+  if (
+    joined.includes('shipped') ||
+    joined.includes('shipping') ||
+    joined.includes('in_transit') ||
+    joined.includes('กำลังจัดส่ง') ||
+    joined.includes('อยู่ระหว่างจัดส่ง') ||
+    joined.includes('ส่งมอบขนส่ง') ||
+    joined.includes('พร้อมรับ')
+  ) {
+    return 'shipped';
+  }
+  if (
+    joined.includes('preparing') ||
+    joined.includes('pending') ||
+    joined.includes('processing') ||
+    joined.includes('รอดำเนินการ') ||
+    joined.includes('รอจัดส่ง') ||
+    joined.includes('กำลังตรวจสอบและแพ็ก')
+  ) {
+    return 'preparing';
+  }
+  return null;
+}
+
+function applyAdminStatusToRecord(
+  record: StoredOrderRecord,
+  adminData: Record<string, unknown>,
+  nowDate = new Date()
+): boolean {
+  let changed = false;
+
+  const incomingTracking =
+    typeof adminData.trackingCode === 'string' && adminData.trackingCode.trim()
+      ? adminData.trackingCode.trim().slice(0, 60)
+      : typeof adminData.trackingNumber === 'string' && adminData.trackingNumber.trim()
+        ? adminData.trackingNumber.trim().slice(0, 60)
+        : null;
+  if (incomingTracking && incomingTracking !== record.trackingNumber) {
+    record.trackingNumber = incomingTracking;
+    changed = true;
+  }
+
+  const mappedStage = mapExternalStatusToShippingStage(adminData);
+  if (!mappedStage || mappedStage === record.shippingStage) {
+    return changed;
+  }
+
+  const nowStr = nowDate.toLocaleString('th-TH');
+  record.shippingStage = mappedStage;
+  changed = true;
+
+  if (mappedStage === 'cancelled') {
+    const reason =
+      typeof adminData.cancelReason === 'string' && adminData.cancelReason.trim()
+        ? adminData.cancelReason.trim().slice(0, 240)
+        : 'ยกเลิกคำสั่งซื้อโดยแอดมิน';
+    record.status = 'cancelled';
+    record.paymentStatus = 'cancelled';
+    record.cancelledAt = record.cancelledAt || nowStr;
+    record.cancelledBy = 'admin';
+    record.cancelReason = reason;
+    record.statusHistory.push({
+      label: 'ยกเลิกคำสั่งซื้อ',
+      time: nowStr,
+      detail: `คำสั่งซื้อถูกยกเลิกโดยแอดมิน (${reason})`,
+    });
+  } else {
+    record.status = 'confirmed';
+    record.paymentStatus = 'paid';
+    if (mappedStage === 'shipped') {
+      record.statusHistory.push({
+        label:
+          record.deliveryMethod === 'pickup'
+            ? 'พร้อมรับที่โรงเรียน'
+            : 'กำลังจัดส่งพัสดุ',
+        time: nowStr,
+        detail:
+          record.deliveryMethod === 'pickup'
+            ? 'สินค้าพร้อมรับหน้าร้านที่วิทยาลัยอาชีวศึกษาเอเซีย'
+            : `แอดมินอัปเดตสถานะกำลังจัดส่ง · เลขติดตามพัสดุ ${record.trackingNumber}`,
+      });
+    } else if (mappedStage === 'delivered') {
+      record.statusHistory.push({
+        label: 'จัดส่งสำเร็จ',
+        time: nowStr,
+        detail: 'ลูกค้ารับสินค้าครบถ้วน',
+      });
+    } else if (mappedStage === 'preparing') {
+      record.statusHistory.push({
+        label: 'ตรวจสอบ QC & แพ็กพัสดุ',
+        time: nowStr,
+        detail: 'จ่ายเงินแล้ว - กำลังตรวจสอบและแพ็กพัสดุ',
+      });
+    }
+  }
+
+  return changed;
+}
+
+export async function handleGetOrders(
+  req: ApiRequestLike,
+  res: ServerResponse
+): Promise<void> {
   const { deviceId, signedToken } = getOrIssueDeviceId(req, res);
   const clientIp = extractClientIp(req);
   const rawOrders = readOrdersFromDisk();
-  const { orders: activeOrders, changed } = pruneExpiredCancelledOrders(rawOrders);
-  if (changed) {
+  const { orders: activeOrders, changed: prunedChanged } = pruneExpiredCancelledOrders(rawOrders);
+  let dirty = prunedChanged;
+
+  const matchingIndexes = activeOrders
+    .map((order, idx) => (order.ownerDeviceId === deviceId ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  if (matchingIndexes.length > 0 && getAdminBridgeSecrets().configured) {
+    try {
+      const endpoint = resolveSafeAdminOrderEndpoint();
+      const adminRes = await fetch(endpoint.toString(), {
+        method: 'GET',
+        headers: buildAdminBridgeHeaders(),
+        signal: AbortSignal.timeout(3500),
+      });
+      if (adminRes.ok) {
+        const listJson = (await adminRes.json()) as { orders?: unknown[] } | unknown[];
+        const adminList = Array.isArray(listJson)
+          ? listJson
+          : Array.isArray((listJson as { orders?: unknown[] })?.orders)
+            ? (listJson as { orders: unknown[] }).orders
+            : [];
+
+        const adminById = new Map<string, Record<string, unknown>>();
+        for (const entry of adminList) {
+          if (!entry || typeof entry !== 'object') continue;
+          const rec = entry as Record<string, unknown>;
+          for (const key of [rec.id, rec.orderId, rec.order_code]) {
+            if (typeof key === 'string' && key.trim()) {
+              adminById.set(key.trim(), rec);
+            }
+          }
+        }
+
+        for (const idx of matchingIndexes) {
+          const localOrder = activeOrders[idx];
+          if (localOrder.cancelledBy === 'customer') continue;
+          const remote = adminById.get(localOrder.orderId);
+          if (remote && applyAdminStatusToRecord(localOrder, remote)) {
+            activeOrders[idx] = localOrder;
+            dirty = true;
+          }
+        }
+      }
+    } catch {
+      // Non-blocking fallback: serve local verified state if admin API is temporarily unreachable
+    }
+  }
+
+  if (dirty) {
     writeOrdersToDisk(activeOrders);
   }
+
   const scopedOrders = activeOrders
     .filter((order) => order.ownerDeviceId === deviceId)
     .map(toPublicOrder);
@@ -1389,6 +1575,7 @@ export async function handleCancelOrder(
   order.shippingStage = 'cancelled';
   order.cancelledAt = cancelledAt;
   order.cancelledAtMs = nowMs;
+  order.cancelledBy = 'customer';
   order.cancelReason = reason;
   order.statusHistory.push({
     label: 'ยกเลิกคำสั่งซื้อ',
@@ -1746,30 +1933,103 @@ export async function handleGetOrderReceipt(
   });
 }
 
-export function handleGetAdminOrders(req: ApiRequestLike, res: ServerResponse): void {
+function verifyAdminWebhookRequest(req: ApiRequestLike, res: ServerResponse): boolean {
   const {
     connectionKey: expectedConnectionKey,
     webhookSecret: expectedWebhookSecret,
   } = getAdminBridgeSecrets();
   if (!expectedConnectionKey && !expectedWebhookSecret) {
     sendJson(res, 503, {
-      error: 'ยังไม่ได้ตั้งค่า ADMIN_CONNECTION_KEY หรือ ADMIN_WEBHOOK_SECRET บนเซิร์ฟเวอร์',
+      error: 'ยังไม่ได้ตั้งค่า WEBHOOK_SECRET หรือ ADMIN_CONNECTION_KEY บนเซิร์ฟเวอร์',
     });
-    return;
+    return false;
   }
 
   const providedConnectionKey = (getHeaderString(req, 'x-connection-key') || '').trim();
   const providedWebhookSecret = (getHeaderString(req, 'x-webhook-secret') || '').trim();
+  const authHeader = (getHeaderString(req, 'authorization') || '').trim();
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
   const keyOk =
-    Boolean(expectedConnectionKey && providedConnectionKey) &&
-    timingSafeSecretEquals(providedConnectionKey, expectedConnectionKey!);
+    Boolean(expectedConnectionKey) &&
+    ((Boolean(providedConnectionKey) &&
+      timingSafeSecretEquals(providedConnectionKey, expectedConnectionKey!)) ||
+      (Boolean(bearerToken) && timingSafeSecretEquals(bearerToken, expectedConnectionKey!)));
   const secretOk =
-    Boolean(expectedWebhookSecret && providedWebhookSecret) &&
-    timingSafeSecretEquals(providedWebhookSecret, expectedWebhookSecret!);
+    Boolean(expectedWebhookSecret) &&
+    ((Boolean(providedWebhookSecret) &&
+      timingSafeSecretEquals(providedWebhookSecret, expectedWebhookSecret!)) ||
+      (Boolean(bearerToken) && timingSafeSecretEquals(bearerToken, expectedWebhookSecret!)));
 
   if (!keyOk && !secretOk) {
-    sendJson(res, 401, { error: 'Header x-connection-key หรือ x-webhook-secret ไม่ถูกต้อง' });
+    sendJson(res, 401, {
+      error: 'Unauthorized: Header x-webhook-secret หรือ x-connection-key ไม่ถูกต้อง',
+    });
+    return false;
+  }
+  return true;
+}
+
+export async function handleAdminStatusWebhook(
+  req: ApiRequestLike,
+  res: ServerResponse
+): Promise<void> {
+  if (!verifyAdminWebhookRequest(req, res)) {
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body) {
+    sendJson(res, 400, { error: 'รูปแบบข้อมูล JSON ไม่ถูกต้อง' });
+    return;
+  }
+
+  const rawOrderId =
+    typeof body.orderId === 'string'
+      ? body.orderId.trim()
+      : typeof body.order_code === 'string'
+        ? body.order_code.trim()
+        : typeof body.id === 'string'
+          ? body.id.trim()
+          : '';
+  const normalizedOrderId = rawOrderId.replace(/^#/, '');
+  if (!normalizedOrderId) {
+    sendJson(res, 400, { error: 'กรุณาระบุ orderId หรือ order_code' });
+    return;
+  }
+
+  const mappedStage = mapExternalStatusToShippingStage(body);
+  if (!mappedStage) {
+    sendJson(res, 400, {
+      error:
+        'ค่าสถานะไม่ถูกต้อง (รองรับ รอดำเนินการ/preparing, กำลังจัดส่ง/shipped, จัดส่งสำเร็จ/delivered, ยกเลิก/cancelled)',
+    });
+    return;
+  }
+
+  const allOrders = readOrdersFromDisk();
+  const idx = allOrders.findIndex((o) => o.orderId === normalizedOrderId);
+  if (idx === -1) {
+    sendJson(res, 404, { error: `ไม่พบคำสั่งซื้อ ${normalizedOrderId} ในระบบหน้าร้าน` });
+    return;
+  }
+
+  const record = allOrders[idx];
+  const updated = applyAdminStatusToRecord(record, body);
+  if (updated) {
+    allOrders[idx] = record;
+    writeOrdersToDisk(allOrders);
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    updated,
+    order: toPublicOrder(record),
+  });
+}
+
+export function handleGetAdminOrders(req: ApiRequestLike, res: ServerResponse): void {
+  if (!verifyAdminWebhookRequest(req, res)) {
     return;
   }
 
