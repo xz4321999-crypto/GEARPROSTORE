@@ -2,6 +2,7 @@ export enum PageId {
   Home = 'home',
   Catalog = 'catalog',
   Bestsellers = 'bestsellers',
+  LimitedEdition = 'limited-edition',
   CategoriesBrands = 'categories-brands',
   Promotions = 'promotions',
   Checkout = 'checkout',

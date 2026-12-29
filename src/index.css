@@ -236,6 +236,68 @@
   animation: flame-aura-pulse 2s ease-in-out infinite;
 }
 
+.ltd-border-runner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 260%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    rgba(13, 30, 52, 0.4) 0deg,
+    rgba(0, 229, 255, 0.85) 38deg,
+    #fde047 68deg,
+    #d6b45a 88deg,
+    rgba(13, 30, 52, 0.35) 128deg,
+    rgba(13, 30, 52, 0.4) 180deg,
+    rgba(217, 70, 239, 0.85) 218deg,
+    #00e5ff 252deg,
+    #ffffff 268deg,
+    rgba(0, 229, 255, 0.4) 298deg,
+    rgba(13, 30, 52, 0.4) 360deg
+  );
+  will-change: transform;
+  animation: flame-border-spin 3.2s linear infinite;
+}
+
+.ltd-border-runner-active {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 260%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    #0a1d35 0deg,
+    #00e5ff 32deg,
+    #fffbeb 54deg,
+    #fde047 72deg,
+    #d6b45a 102deg,
+    #0a1d35 140deg,
+    #0a1d35 180deg,
+    #d946ef 212deg,
+    #fffbeb 234deg,
+    #00e5ff 258deg,
+    #d6b45a 292deg,
+    #0a1d35 330deg,
+    #0a1d35 360deg
+  );
+  will-change: transform;
+  animation: flame-border-spin 2.4s linear infinite;
+}
+
+.ltd-border-delay-0 {
+  animation-delay: 0s;
+}
+
+.ltd-border-delay-1 {
+  animation-delay: -1.1s;
+}
+
+.ltd-border-delay-2 {
+  animation-delay: -2.2s;
+}
+
 @keyframes org-stream-t1 {
   0%, 4% {
     transform: translateY(-110%);

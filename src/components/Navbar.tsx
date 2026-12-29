@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
   ClipboardList,
+  Crown,
   Flame,
   Headphones,
   Home,
@@ -115,6 +116,7 @@ const NAV_ITEMS: {
   label: string;
   icon: typeof Home;
   hot?: boolean;
+  limited?: boolean;
   isDropdown?: boolean;
 }[] = [
   { id: PageId.Home, label: 'หน้าแรก', icon: Home },
@@ -124,6 +126,12 @@ const NAV_ITEMS: {
     icon: Flame,
     hot: true,
     isDropdown: true,
+  },
+  {
+    id: PageId.LimitedEdition,
+    label: 'สินค้าลิมิเต็ด',
+    icon: Crown,
+    limited: true,
   },
   { id: PageId.CategoriesBrands, label: 'หมวดหมู่ & ยี่ห้อ', icon: Layers },
   { id: PageId.Promotions, label: 'โปรโมชั่นมาแรง', icon: Sparkles },
@@ -351,7 +359,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     onClick={handleDropdownButtonClick}
                     aria-expanded={dropdownOpen}
                     aria-haspopup="menu"
-                    className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:gap-1 xl:px-2 xl:text-[11.5px] 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
+                    className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:px-1.5 xl:text-[11px] 2xl:gap-1.5 2xl:px-2.5 2xl:text-[12.5px] ${
                       isActive || dropdownOpen
                         ? 'text-white'
                         : 'text-[#CBD5E1] hover:bg-white/5 hover:text-white'
@@ -494,17 +502,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectPage(item.id)}
-                className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:gap-1 xl:px-2 xl:text-[11.5px] 2xl:gap-1.5 2xl:px-3 2xl:text-[13px] ${
+                className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] xl:px-1.5 xl:text-[11px] 2xl:gap-1.5 2xl:px-2.5 2xl:text-[12.5px] ${
                   isActive
                     ? 'text-white'
-                    : 'text-[#CBD5E1] hover:bg-white/5 hover:text-white'
+                    : item.limited
+                      ? 'text-[#F5DE96] hover:bg-[#D6B45A]/10 hover:text-white'
+                      : 'text-[#CBD5E1] hover:bg-white/5 hover:text-white'
                 }`}
               >
                 {isActive && (
                   <motion.span
                     layoutId="navbar-active-indicator"
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-lg border border-[#D6B45A]/75 bg-gradient-to-r from-[#152A42] via-[#1C3858] to-[#152A42] shadow-[0_0_16px_rgba(0,229,255,0.2)]"
+                    className={`absolute inset-0 rounded-lg border shadow-[0_0_16px_rgba(214,180,90,0.22)] ${
+                      item.limited
+                        ? 'border-[#D6B45A] bg-gradient-to-r from-[#2B200B] via-[#3A2B0E] to-[#152A42]'
+                        : 'border-[#D6B45A]/75 bg-gradient-to-r from-[#152A42] via-[#1C3858] to-[#152A42]'
+                    }`}
                   />
                 )}
 
@@ -512,9 +526,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className={`relative z-10 h-3.5 w-3.5 shrink-0 ${
                     item.hot
                       ? 'text-[#FF6B35]'
-                      : isActive
-                        ? 'text-[#00E5FF]'
-                        : 'text-[#D6B45A]/80'
+                      : item.limited
+                        ? 'text-[#D6B45A]'
+                        : isActive
+                          ? 'text-[#00E5FF]'
+                          : 'text-[#D6B45A]/80'
                   }`}
                   aria-hidden="true"
                 />
@@ -913,7 +929,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span className="inline-flex items-center gap-2.5">
                     <Icon
                       className={`h-4 w-4 ${
-                        item.hot ? 'text-[#FF6B35]' : 'text-[#00E5FF]'
+                        item.hot
+                          ? 'text-[#FF6B35]'
+                          : item.limited
+                            ? 'text-[#D6B45A]'
+                            : 'text-[#00E5FF]'
                       }`}
                     />
                     <span>{item.label}</span>

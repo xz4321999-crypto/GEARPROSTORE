@@ -82,6 +82,15 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenPrivacyPolicy 
               <li>
                 <button
                   type="button"
+                  onClick={() => handleNav(PageId.LimitedEdition)}
+                  className="font-medium text-[#D6B45A] hover:text-white transition-colors"
+                >
+                  สินค้าลิมิเต็ด (โมเดล 3D 360°)
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={() => handleNav(PageId.CategoriesBrands)}
                   className="hover:text-white transition-colors"
                 >

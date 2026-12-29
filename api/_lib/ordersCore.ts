@@ -814,21 +814,66 @@ async function forwardStageUpdateToAdminSite(record: StoredOrderRecord): Promise
   }
 }
 
-async function forwardCancellationToAdminSite(orderId: string): Promise<void> {
+async function forwardCancellationToAdminSite(
+  orderId: string,
+  reason?: string
+): Promise<void> {
   const { configured } = getAdminBridgeSecrets();
   if (!configured) return;
   const endpoint = resolveSafeAdminOrderEndpoint();
+  const base = endpoint.toString().replace(/\/+$/, '');
+  const encodedId = encodeURIComponent(orderId);
+  const headers = buildAdminBridgeHeaders();
 
+  let deleted = false;
   try {
-    const base = endpoint.toString().replace(/\/+$/, '');
-    await fetch(`${base}/${encodeURIComponent(orderId)}/status`, {
-      method: 'PATCH',
-      headers: buildAdminBridgeHeaders(),
-      body: JSON.stringify({ paymentStatus: 'cancelled' }),
+    const res = await fetch(`${base}/${encodedId}`, {
+      method: 'DELETE',
+      headers,
       signal: AbortSignal.timeout(4000),
     });
+    if (res.ok) {
+      deleted = true;
+    }
   } catch {
-    // Non-blocking sync
+    // Try fallback query DELETE below
+  }
+
+  if (!deleted) {
+    try {
+      const res = await fetch(`${base}?order_code=${encodedId}`, {
+        method: 'DELETE',
+        headers,
+        signal: AbortSignal.timeout(4000),
+      });
+      if (res.ok) {
+        deleted = true;
+      }
+    } catch {
+      // Fallback to status PATCH below
+    }
+  }
+
+  if (!deleted) {
+    try {
+      await fetch(`${base}/${encodedId}/status`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          action: 'delete',
+          deleted: true,
+          paymentStatus: 'cancelled',
+          fulfillmentStatus: 'cancelled',
+          shippingStage: 'cancelled',
+          orderStatus: 'ยกเลิก',
+          orderStatusText: 'ยกเลิกคำสั่งซื้อโดยลูกค้า',
+          ...(reason ? { cancelReason: reason } : {}),
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+    } catch {
+      // Non-blocking sync
+    }
   }
 }
 
@@ -844,6 +889,7 @@ function mapExternalStatusToShippingStage(
 ): ShippingStage | null {
   const rawTokens = [
     candidate.shippingStage,
+    candidate.fulfillmentStatus,
     candidate.orderStatus,
     candidate.status,
     candidate.orderStatusText,
@@ -1602,7 +1648,7 @@ export async function handleCancelOrder(
     cleanupTimer.unref();
   }
 
-  await forwardCancellationToAdminSite(orderId);
+  await forwardCancellationToAdminSite(orderId, reason);
 
   sendJson(res, 200, { order: toPublicOrder(order) });
 }

@@ -29,6 +29,7 @@ import { CategoriesBrandsPage } from './pages/CategoriesBrandsPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { ContactPage } from './pages/ContactPage';
 import { HomePage } from './pages/HomePage';
+import { LimitedEditionPage } from './pages/LimitedEditionPage';
 import { PromotionsPage } from './pages/PromotionsPage';
 import { TrackingPage } from './pages/TrackingPage';
 import {
@@ -682,6 +683,21 @@ export default function App() {
             onSelectGroup={setSelectedBestsellerGroup}
             onAddToCart={handleAddToCart}
             onSelectProduct={setModalProduct}
+          />
+        )}
+
+        {activePage === PageId.LimitedEdition && (
+          <LimitedEditionPage
+            onAddToCart={handleAddToCart}
+            onBuyNow={(product) => {
+              handleAddToCart(product, 1);
+              setActivePage(PageId.Checkout);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onNavigate={(page) => {
+              setActivePage(page);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
